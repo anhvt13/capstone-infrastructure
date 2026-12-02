@@ -275,6 +275,10 @@ The platform is built using a layered architecture, combining Spring Boot micros
  - Reusability: Stores Terraform state in Amazon S3, allowing infrastructure resources are reusable and accessed across deployment workflows
  - Security: Manage sensitive information through AWS Secrets Manager rather than hardcoding credentials or certificates into infrastructure configuration
  - Automation: Integrate Terraform operations with GitHub Actions to reduce manual deployment steps
+
+#### Solution - GitHub Actions as CI/CD orchestration
+- Using GitHub as a source code repository and GitHub Actions as CI/CD orchestration for provision entire cloud infrastructure of Capstone project  
+  ![Capstone Infras Provisioning Pipeline Diagram](images/Capstone-CI-CD-Provision-Infras-Pipelines.jpg)
     
 ## Project Onboarding
 1. (Prerequisite) Execute terraform apply locally: [IAM-bootstrap-role](https://github.com/anhvt13/github-bootstrap-role/blob/main/github-actions-bootstrap-role.tf ) before trigger any Github workflows in order to provision a bootstrap-role with trusted repositories consumer
