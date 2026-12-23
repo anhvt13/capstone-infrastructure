@@ -85,7 +85,11 @@ resource "aws_ecs_task_definition" "capstone-driver-service-fargate-td" {
         {
           name      = "DB_PASSWORD"
           valueFrom = "${var.rds_secret_arn}:password::"
-        }
+        },
+        {
+          name      = "REDIS_HOST"
+          valueFrom = var.redis_host
+        },
       ]
 
       logConfiguration = {

@@ -157,3 +157,8 @@ variable "capstone_ecs_task_role_arn" {
   description = "ECS task role's ARN"
   type        = string
 }
+
+variable "redis_host" {
+  description = "Redis host"
+  type        = string
+}
