@@ -191,8 +191,9 @@ module "container" {
   bff_oauth2_secret_arn                      = data.terraform_remote_state.secrets.outputs.bff_oauth2_secret_arn
   capstone_ecs_task_execution_role_arn       = local.share_resources.capstone_ecs_task_execution_role_arn
   capstone_ecs_task_role_arn                 = local.share_resources.capstone_ecs_task_role_arn
+  redis_host                                 = module.redis.capstone_valkey_host
+  depends_on                                 = [module.database, module.redis, module.driver_blue_green_hook, module.db-proxy, module.share]
 
-  depends_on = [module.database, module.redis, module.driver_blue_green_hook, module.db-proxy, module.share]
 
 }
 

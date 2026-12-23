@@ -120,7 +120,7 @@ variable "capstone_db_schema_bucket_name" {
 variable "driver_service_ecr_uri" {
   description = "Driver service image URI from ECR"
   type        = string
-  default     = "249899229305.dkr.ecr.ap-southeast-1.amazonaws.com/capstone/driver-service:2664736414622ca04208f2ffb42d1a2f82585959"
+  default     = "249899229305.dkr.ecr.ap-southeast-1.amazonaws.com/capstone/driver-service:6e5d07030e64d92840112526d75da6844a90ca79"
 }
 
 variable "bff_client_ecr_uri" {
