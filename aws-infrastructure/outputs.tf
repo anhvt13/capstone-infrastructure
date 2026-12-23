@@ -62,3 +62,8 @@ output "cognito_jwt_edge_auth_function_qualified_arn" {
   description = "Specific published version ARN of jwt authenticate lambda edge"
   value       = module.edge_authenticate_function[*].cognito_jwt_edge_auth_function_qualified_arn
 }
+
+output "capstone_alb_dns" {
+  description = "Capstone application load balancer DNS name"
+  value       = module.alb.capstone_alb_dns
+}
