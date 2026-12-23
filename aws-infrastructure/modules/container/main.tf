@@ -59,6 +59,10 @@ resource "aws_ecs_task_definition" "capstone-driver-service-fargate-td" {
         {
           name  = "JAVA_TOOL_OPTIONS"
           value = "-Djava.net.preferIPv4Stack=true"
+        },
+        {
+          name  = "REDIS_HOST"
+          value = var.redis_host
         }
       ]
       secrets = [
@@ -85,11 +89,7 @@ resource "aws_ecs_task_definition" "capstone-driver-service-fargate-td" {
         {
           name      = "DB_PASSWORD"
           valueFrom = "${var.rds_secret_arn}:password::"
-        },
-        {
-          name      = "REDIS_HOST"
-          valueFrom = var.redis_host
-        },
+        }
       ]
 
       logConfiguration = {
