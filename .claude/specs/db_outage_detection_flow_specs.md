@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft v9. v8 was approved; v9 changes how the ALB DNS name is read |
+| Status | Draft v10. v8 was approved; v9 changes how the ALB DNS name is read; v10 renames the SNS topic |
 | Date | 2026-12-23 |
 | Scope | Phase 1, **detect**. Phase 2, **promote** with the SSM Automation runbook, has its own spec |
 | Region | **ap-northeast-1 (Tokyo) only.** Nothing is deployed in us-east-1 or ap-southeast-1, and no Route 53 resources are used |
@@ -11,6 +11,7 @@
 | Related | Design analysis: https://claude.ai/artifact/DV1UzT1xqz9gX33u4DdhkJ · Alternatives: https://claude.ai/artifact/12Uc4MJtbZSeFDBAXG5DDA |
 
 **Change log**
+- **v10:** The SNS topic `capstone-dr-alerts` is renamed **`Automation-capstone-dr-alerts`** (reviewer decision, 2026-12-24). The SSM `aws:approve` action in Phase 2 needs a topic name that starts with `Automation`, so one topic can now serve both phases. The Terraform address and the output `dr_alerts_topic_arn` do not change.
 - **v9:** The primary infrastructure is now an **upstream dependency** (reviewer decision, 2026-12-23). The ALB DNS name comes from the output `capstone_alb_dns` in the primary remote state (`infras/primary/terraform.tfstate`), instead of a `data "aws_lb"` lookup. `aws-infrastructure/outputs.tf` gains that output, and the variable `primary_alb_name` is removed. No change to the runtime design.
 - **v8:** (1) The "probe" Lambda is renamed the **health-check function**: `capstone-dr-primary-probe` is now `capstone-dr-primary-health-check`, and its roles, files, Terraform names, variable and output follow. Metric and alarm names do not change. (2) **V1 is confirmed** (reviewer decision, 2026-12-23): `GET http://<alb>/driver/health` returning 200 `{"status":"UP"}` means the database cluster is healthy (§1.4). The sequence diagrams were removed from §4. Entries below use the old name.
 - **v7.1:** §4 is rewritten: a detailed component diagram of both regions, a numbered step table, and two sequence diagrams (one probe cycle; outage, hand-off and recovery). No design change.
@@ -170,8 +171,8 @@ Solid boxes in Tokyo are built by Phase 1. The dotted box belongs to Phase 2 and
 │ NOTIFY AND HAND OFF               │ (9a) alarm action            │ (9b) event   │          │
 │                                   ▼                              ▼              │          │
 │                      ┌────────────────────────┐    ┌──────────────────────────┐ │          │
-│                      │ SNS capstone-dr-alerts │    │ EventBridge default bus  │ │          │
-│                      │ email to the operator  │    │ alarm state change       │ │          │
+│                      │ SNS email, Automation- │    │ EventBridge default bus  │ │          │
+│                      │ capstone-dr-alerts     │    │ alarm state change       │ │          │
 │                      └────────────────────────┘    └─┬──────────┬──────────┬──┘ │          │
 │                                               (10a)  │   (10b)  │   (10c)  ┊    │          │
 │                                                      ▼          ▼          ▼    │          │
@@ -424,7 +425,7 @@ Apply order: `legacy-network/`, `secrets-infrastructure/`, `aws-infrastructure/`
 | 5 | `aws_scheduler_schedule` | `capstone-dr-primary-health-check` | `rate(1 minute)`. `flexible_time_window { mode = "OFF" }`. `state = var.detection_enabled ? "ENABLED" : "DISABLED"`. `retry_policy`: 0 retries, maximum event age 60 s, because a late check is useless |
 | 6 | `aws_cloudwatch_metric_alarm` | `capstone-dr-system-health-check` | See §6 |
 | 7 | `aws_cloudwatch_composite_alarm` | `capstone-dr-primary-db-outage-confirmed` | The hand-off alarm |
-| 8 | `aws_sns_topic` + `aws_sns_topic_policy` + subscriptions | `capstone-dr-alerts` | Shared DR topic, which Phase 2 reuses. Do not encrypt it with the AWS-managed SSE key, because CloudWatch cannot publish to that. Use either no SSE or a customer managed key |
+| 8 | `aws_sns_topic` + `aws_sns_topic_policy` + subscriptions | `Automation-capstone-dr-alerts` | Shared DR topic, which Phase 2 reuses. The `Automation` prefix is required by its approval step. Do not encrypt it with the AWS-managed SSE key, because CloudWatch cannot publish to that. Use either no SSE or a customer managed key |
 | 9 | `aws_cloudwatch_event_archive` | `capstone-dr-detection-archive` | Source is the default bus. The pattern matches only `capstone-dr-*` alarm events. Kept 90 days |
 | 10 | `aws_cloudwatch_log_group` + `aws_cloudwatch_log_resource_policy` | `/aws/events/capstone-dr-detection` | Audit log kept 90 days. The resource policy lets EventBridge write to it |
 | 11 | `aws_cloudwatch_event_rule` + target | `capstone-dr-detection-audit` | Sends `capstone-dr-*` alarm events to the audit log group |
@@ -688,4 +689,4 @@ A second, independent signal from AWS's own measurement of Aurora: has the prima
 | **`capstone-dr-detector-blind` alarm** | `PrimaryDeepHealthy` `SampleCount`, 60 s, 3 of 3 below 1, `treat_missing_data = breaching`, SNS on ALARM and OK. It would page when the health-check function stops reporting (Lambda error or throttle, disabled schedule, broken role). Its absence means a dead health check is silent until someone looks. Accepted risk for a learning project |
 | DR readiness alert (formerly D7) | Warn when replication lag is high while the primary is healthy. It reuses the §16.1 alarm |
 | Delivery check for pages | Nothing verifies after T2 that the SNS email subscription stays confirmed |
-| Separate topics | CONFIRMED pages and any future detector alerts would share `capstone-dr-alerts` |
+| Separate topics | CONFIRMED pages and any future detector alerts would share `Automation-capstone-dr-alerts` |

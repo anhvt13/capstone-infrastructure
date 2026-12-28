@@ -30,3 +30,7 @@ dr-detection/.terraform/
 dr-detection/.build/
 
 legacy-network/.terraform/providers/registry.terraform.io/hashicorp/aws/6.71.0/darwin_arm64/terraform-provider-aws_v6.71.0_x5
+
+# DR promotion project
+dr-promotion/.terraform/
+dr-promotion/runbook/**/__pycache__/

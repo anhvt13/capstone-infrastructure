@@ -4,7 +4,7 @@
 |---|---|
 | Status | Steps 1 to 3 written. Nothing is applied |
 | Date | 2026-12-23 |
-| Implements | `.claude/specs/db_outage_detection_flow_specs.md`, draft v9 |
+| Implements | `.claude/specs/db_outage_detection_flow_specs.md`, draft v10 |
 | Replaces | The 2026-12-22 version of this plan (draft v7, "probe" names, V1 open) |
 
 ## 1. Goal
@@ -91,7 +91,7 @@ Every case also checks that the log line is valid EMF: namespace, `Target` dimen
 | `data.tf` | Primary remote state, function zip | Zip only `index.mjs`, not the test |
 | `health_check.tf` | Log group (14 days), Lambda, schedule, two IAM roles | The Lambda role can write only to its own log group. The scheduler role can invoke only this function |
 | `alarms.tf` | `capstone-dr-system-health-check`, `capstone-dr-primary-db-outage-confirmed` | Missing data = `notBreaching`. Only the composite has actions |
-| `notifications.tf` | SNS topic, policy, email subscriptions | The policy lets CloudWatch publish, for this account only. No AWS-managed encryption key |
+| `notifications.tf` | SNS topic `Automation-capstone-dr-alerts`, policy, email subscriptions | The policy lets CloudWatch publish, for this account only. No AWS-managed encryption key |
 | `events.tf` | Archive, audit log group and its policy, rule, target (90 days) | Match only alarm names that start with `capstone-dr-` |
 | `outputs.tf` | Spec §8.5 | |
 
