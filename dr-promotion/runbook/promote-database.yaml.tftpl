@@ -1,0 +1,239 @@
+schemaVersion: "0.3"
+description: "DR promotion of the Aurora global database to Tokyo. Collects evidence, waits for approval, fails over, reports."
+assumeRole: "{{ AutomationAssumeRole }}"
+parameters:
+  Mode:
+    type: String
+    description: "dry_run does everything except the failover"
+    default: dry_run
+    allowedValues: [dry_run, failover]
+  AlarmCheck:
+    type: String
+    description: "skip allows a promotion when detection itself is broken"
+    default: required
+    allowedValues: [required, skip]
+  IncidentTime:
+    type: String
+    description: "Time of the alarm state change. Optional"
+    default: ""
+  # Fixed: the only allowed value is the runbook role.
+  AutomationAssumeRole:
+    type: String
+    default: ${jsonencode(runbook_role_arn)}
+    allowedValues: [${jsonencode(runbook_role_arn)}]
+
+mainSteps:
+  - name: assess
+    action: "aws:executeScript"
+    timeoutSeconds: 600
+    onFailure: "step:notifyFailed"
+    nextStep: decide
+    inputs:
+      Runtime: python3.12
+      Handler: handler
+      InputPayload:
+        Mode: "{{ Mode }}"
+        AlarmCheck: "{{ AlarmCheck }}"
+        IncidentTime: "{{ IncidentTime }}"
+        ExecutionId: "{{ automation:EXECUTION_ID }}"
+        Config: ${jsonencode(config)}
+      Script: |-
+        ${indent(8, assess_script)}
+    # Written out in both script steps: SSM rejects YAML anchors and aliases.
+    outputs:
+      - {Name: Decision, Selector: $.Payload.Decision, Type: String}
+      - {Name: StopReason, Selector: $.Payload.StopReason, Type: String}
+      - {Name: EffectiveMode, Selector: $.Payload.EffectiveMode, Type: String}
+      - {Name: Summary, Selector: $.Payload.Summary, Type: String}
+      - {Name: ApprovalMessage, Selector: $.Payload.ApprovalMessage, Type: String}
+
+  - name: decide
+    action: "aws:branch"
+    onFailure: "step:notifyFailed"
+    inputs:
+      Choices:
+        - NextStep: sendEvidence
+          Variable: "{{ assess.Decision }}"
+          StringEquals: proceed
+      Default: notifyStopped
+
+  # The approval message is a single line, so the full report goes first. Without it, nobody is asked.
+  - name: sendEvidence
+    action: "aws:executeAwsApi"
+    onFailure: "step:notifyFailed"
+    nextStep: requestApproval
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: evidence for approval"
+      Message: |-
+        Run {{ automation:EXECUTION_ID }}. The approval request for this run follows.
+
+        {{ assess.Summary }}
+
+  - name: requestApproval
+    action: "aws:approve"
+    timeoutSeconds: ${approval_timeout_seconds}
+    onFailure: "step:notifyNotApproved"
+    nextStep: recheck
+    inputs:
+      NotificationArn: ${jsonencode(topic_arn)}
+      Message: "{{ assess.ApprovalMessage }}"
+      MinRequiredApprovals: 1
+      Approvers: ${jsonencode(approver_arns)}
+
+  - name: recheck
+    action: "aws:executeScript"
+    timeoutSeconds: 600
+    onFailure: "step:notifyFailed"
+    nextStep: decideAgain
+    inputs:
+      Runtime: python3.12
+      Handler: handler
+      InputPayload:
+        # The mode the approver was shown. A dry run is never raised to a failover after approval.
+        Mode: "{{ assess.EffectiveMode }}"
+        AlarmCheck: "{{ AlarmCheck }}"
+        IncidentTime: "{{ IncidentTime }}"
+        ExecutionId: "{{ automation:EXECUTION_ID }}"
+        Config: ${jsonencode(config)}
+      Script: |-
+        ${indent(8, assess_script)}
+    outputs:
+      - {Name: Decision, Selector: $.Payload.Decision, Type: String}
+      - {Name: StopReason, Selector: $.Payload.StopReason, Type: String}
+      - {Name: EffectiveMode, Selector: $.Payload.EffectiveMode, Type: String}
+      - {Name: Summary, Selector: $.Payload.Summary, Type: String}
+      - {Name: ApprovalMessage, Selector: $.Payload.ApprovalMessage, Type: String}
+
+  # Only an explicit "proceed" with an explicit mode goes on. Anything else stops.
+  - name: decideAgain
+    action: "aws:branch"
+    onFailure: "step:notifyFailed"
+    inputs:
+      Choices:
+        - NextStep: failover
+          And:
+            - {Variable: "{{ recheck.Decision }}", StringEquals: proceed}
+            - {Variable: "{{ recheck.EffectiveMode }}", StringEquals: failover}
+        - NextStep: notifyDryRun
+          And:
+            - {Variable: "{{ recheck.Decision }}", StringEquals: proceed}
+            - {Variable: "{{ recheck.EffectiveMode }}", StringEquals: dry_run}
+      Default: notifyStoppedAfterApproval
+
+  # Requested once. A timed-out call may already have been accepted.
+  - name: failover
+    action: "aws:executeAwsApi"
+    maxAttempts: 1
+    onFailure: "step:notifyFailed"
+    nextStep: waitForWriter
+    inputs:
+      Service: rds
+      Api: FailoverGlobalCluster
+      GlobalClusterIdentifier: ${jsonencode(config.GlobalClusterId)}
+      TargetDbClusterIdentifier: ${jsonencode(config.TargetClusterArn)}
+      AllowDataLoss: true
+
+  - name: waitForWriter
+    action: "aws:executeScript"
+    timeoutSeconds: 600
+    maxAttempts: 3
+    onFailure: "step:notifyFailed"
+    nextStep: notifyPromoted
+    inputs:
+      Runtime: python3.12
+      Handler: handler
+      InputPayload:
+        Region: ${jsonencode(config.Region)}
+        GlobalClusterId: ${jsonencode(config.GlobalClusterId)}
+        TargetClusterArn: ${jsonencode(config.TargetClusterArn)}
+        TargetClusterId: ${jsonencode(config.TargetClusterId)}
+      Script: |-
+        ${indent(8, wait_script)}
+
+  - name: notifyPromoted
+    action: "aws:executeAwsApi"
+    isEnd: true
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: Tokyo database PROMOTED"
+      Message: |-
+        [FAILOVER] ${config.TargetClusterId} (Tokyo) is now the writer. Run {{ automation:EXECUTION_ID }}.
+
+        Do this now:
+        1. Freeze the primary pipeline. Do not merge changes under aws-infrastructure/, and do not run the
+           primary deployment or clean-up workflow. The clean-up would destroy BOTH clusters.
+        2. Keep the Singapore application from writing: when the region answers, scale driver-service to 0.
+        3. Deploy the Tokyo application stack with GitHub Actions (aws_region = ${config.Region}).
+        4. Watch capacity: the Tokyo cluster has a maximum of 1 ACU.
+        5. When Singapore is back, look for the snapshot rds:unplanned-global-failover-... and decide
+           whether lost writes must be recovered.
+
+  - name: notifyStopped
+    action: "aws:executeAwsApi"
+    isEnd: true
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: promotion stopped"
+      Message: |-
+        [{{ assess.EffectiveMode }}] STOPPED before approval. No failover. Run {{ automation:EXECUTION_ID }}.
+        {{ assess.StopReason }}
+
+  - name: notifyStoppedAfterApproval
+    action: "aws:executeAwsApi"
+    isEnd: true
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: promotion stopped after approval"
+      Message: |-
+        [{{ recheck.EffectiveMode }}] STOPPED after approval. No failover. Run {{ automation:EXECUTION_ID }}.
+        {{ recheck.StopReason }}
+
+  - name: notifyNotApproved
+    action: "aws:executeAwsApi"
+    isEnd: true
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: promotion not approved"
+      Message: |-
+        [{{ assess.EffectiveMode }}] NOT APPROVED (rejected, timed out, or the approval step failed). No failover.
+        Run {{ automation:EXECUTION_ID }}. If the outage continues, start the runbook by hand:
+        the alarm does not send a second event while it stays in ALARM.
+
+  - name: notifyDryRun
+    action: "aws:executeAwsApi"
+    isEnd: true
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: dry run finished"
+      Message: |-
+        [DRY_RUN] Approved. The database was NOT touched. In failover mode, Tokyo would now be promoted.
+        Run {{ automation:EXECUTION_ID }}. State after approval:
+
+        {{ recheck.Summary }}
+
+  # Fixed text and the execution ID only, so it works whichever step failed.
+  - name: notifyFailed
+    action: "aws:executeAwsApi"
+    isEnd: true
+    inputs:
+      Service: sns
+      Api: Publish
+      TopicArn: ${jsonencode(topic_arn)}
+      Subject: "Capstone DR: promotion FAILED"
+      Message: |-
+        [{{ Mode }}] FAILED. Run {{ automation:EXECUTION_ID }}.
+        Before anything else, check in Tokyo: aws rds describe-global-clusters --region ${config.Region}
+        A failover may still be running. Do not request it again until you have checked.

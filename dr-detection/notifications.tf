@@ -4,8 +4,9 @@ locals {
 }
 
 # Not encrypted with the AWS-managed SNS key: CloudWatch alarms cannot publish to such a topic.
+# The "Automation" prefix is required: Phase 2 sends its approval requests here with the SSM aws:approve action.
 resource "aws_sns_topic" "dr_alerts" {
-  name = "capstone-dr-alerts"
+  name = "Automation-capstone-dr-alerts"
   tags = var.tags
 }
 
