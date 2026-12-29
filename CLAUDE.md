@@ -67,6 +67,22 @@ Real applies go through GitHub Actions (`.github/workflows/`), which use OIDC in
 - `docker-compose.yml` is for running the app locally. It builds the sibling repos (`../capstone-bff-client`, `../capstone-driver-service`, `../eureka-server`) and mounts `../certs`. It is not used by AWS.
 - The `terraform.tfstate*` files on disk at the repo root and in `aws-infrastructure/` are stale local leftovers and are gitignored. The real state is in S3.
 
+## DR testing guardrails (added 2026-12-28)
+
+**Why:** while planning how Claude helps test `dr-promotion/`, a review found two gaps. During testing, Claude prepares commands and checks results. The user runs everything that changes AWS and gives every approval.
+
+| Gap found | Guardrail |
+|---|---|
+| `promotion_mode` defaulted to `failover`, but spec §7 requires `dry_run` until the tests pass. A plain apply gave the runbook role the failover permission, and a manual start with `AlarmCheck=skip` is not a drill, so nothing would force it to a dry run | The default in `dr-promotion/variables.tf` is `dry_run`, so IAM itself prevents a failover. Set `failover` only for T8; plan step 8 makes it the default after the tests pass |
+| `block-execute.sh` stopped `terraform apply` and `destroy`, but not the AWS CLI calls that can move the database or approve a run | Rule 7 blocks global cluster failover, switchover and removal, starting or signalling an automation, event replay, and security group ingress revocation. Rule 8 blocks the `architecting` profile and assuming `architecting-role`, because that role approves promotions |
+
+- **The hook is not a full barrier.** It matches command text, so it misses calls inside scripts or SDKs, operations not on its list, and `terraform test`, which creates real resources unless it is mocked.
+- **So Claude uses the read-only profile `readonly` for every AWS call** (`AWS_PROFILE=readonly`). Its policy and trust drafts are in `.claude/iam/`. The policy also denies `sts:AssumeRole`, so never attach it to the user `anh-lab-aws`: that would break the user's switch to `architecting-role`.
+- **The user runs primary plans.** Planning `aws-infrastructure/` reads the Aurora master password, which `readonly` cannot do. Claude can plan `dr-detection/` and `dr-promotion/` with `-lock=false`.
+- **Not applied yet:** on 2026-12-28 the deployed runbook was still in `failover` mode. Apply the `dry_run` default before testing against a redeployed primary.
+
+**Test procedures:** `.claude/plans/db_promotion_test_plan.md` is the only place that defines the Phase 2 tests. Results go in `.claude/reports/`.
+
 ## DR database promotion workflow (design checkpoint, not implemented)
 
 The DR promotion flow appears only in `images/Capstone-Architecting.jpg`. None of it is in Terraform yet: there are no EventBridge, Step Functions, DynamoDB, SNS or Synthetics resources. In the diagram, health checks and canaries feed EventBridge, which goes cross-region to a DR assessment Lambda backed by DynamoDB. From there a Step Functions workflow runs an SNS, API Gateway and Lambda approval, then `aws-sdk:rds:failoverGlobalCluster`, and an operator deploys the DR app through GitHub Actions.

@@ -50,6 +50,19 @@ printf '%s' "$CMD_TF" | grep -Eq \
   '\bterraform([[:space:]]+-[^[:space:]]+)*[[:space:]]+(apply|destroy)\b' \
   && deny "terraform apply/destroy"
 
+# 7. AWS CLI calls that move the database, start or approve a promotion run,
+#    replay events, or break the database path. The user runs these.
+#    Options may sit anywhere between `aws` and the operation. Reads pass.
+printf '%s' "$CMD_TF" | grep -Eq \
+  '\baws[[:space:]].*[[:space:]](failover-global-cluster|switchover-global-cluster|remove-from-global-cluster|send-automation-signal|start-automation-execution|start-replay|revoke-security-group-ingress)([^A-Za-z0-9-]|$)' \
+  && deny "AWS call reserved for the user (failover, approval, run start, replay, security group)"
+
+# 8. the user's privileged profile, by option or environment variable, and
+#    a direct assume-role into its role. Claude uses the readonly profile.
+printf '%s' "$CMD_TF" | grep -Eq \
+  '(--profile[[:space:]=]+|AWS_(DEFAULT_)?PROFILE=)architecting([^A-Za-z0-9_-]|$)|\bassume-role[[:space:]].*role/architecting-role' \
+  && deny "the architecting profile is reserved for the user"
+
 exit 0
 
 # --- Trade-offs vs. the tokenized version ---
@@ -74,3 +87,6 @@ exit 0
 #   ones, because `terraform apply tfplan` also runs without a prompt. It
 #   matches text, so a command that merely mentions "terraform apply"
 #   (e.g. in a commit message or a grep) is blocked too.
+# - The AWS check is also text only, and lists specific operations. It does
+#   not see calls made from a script file or an SDK (boto3), or operations
+#   that are not listed. A read-only AWS profile is the real barrier.

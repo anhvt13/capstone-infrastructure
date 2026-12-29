@@ -12,6 +12,7 @@
 | Upstream spec | `.claude/specs/db_outage_detection_flow_specs.md` (v10), hand-off contract in its §7 |
 
 **Change log**
+- **2026-12-28, no design change:** the test definitions in §11 moved to the test plan.
 - **v4:** `aws:approve` rejected the multi-line evidence summary. A new `sendEvidence` step emails the full report, and the approval message is a single line (reviewer decision, 2026-12-25). V8 added.
 - **v3:** D2 and D8 decided: the approver is the IAM role `architecting-role`, and the scripts are Python in `aws:executeScript`. V7 added.
 - **v2:** One shared SNS topic, `Automation-capstone-dr-alerts`, for detection alerts, approval requests and outcomes (reviewer decision, 2026-12-24). The Phase 1 topic is renamed, and the separate approval topic and its email variable are removed.
@@ -395,29 +396,9 @@ RPO is the replication lag at the moment of failure: typically seconds, accordin
 
 ## 11. Tests and acceptance
 
-Prerequisite: Phase 1 is applied and its tests T0 to T6 pass.
+The tests T0 to T10, their procedures, the coverage of the stop rules and the acceptance criteria are in `.claude/plans/db_promotion_test_plan.md`. Test numbers in this spec refer to that file.
 
-| # | Test | How | Expected |
-|---|---|---|---|
-| T0 | Unit tests of both scripts | Stubbed AWS clients | Every stop rule, drill detection, unreachable Singapore, a summary under 4,096 characters, and an approval message with no line breaks |
-| T1 | Phase 1 is untouched | `terraform plan` in `dr-detection/` after the apply | **No changes** |
-| T2 | Event replay (Phase 1 T8) | Replay a CONFIRMED event from the archive while the primary is healthy | The runbook starts, then stops under rule 4 |
-| T3 | Drill, approved | `drill_level = "confirmed"`, then approve | One approval email. Dry-run result. The writer does not change |
-| T4 | Not approved | One run rejected. One with a short timeout | `notifyNotApproved` both times |
-| T5 | Duplicate | Start a second run while one waits | The second stops under rule 3. The first is unaffected |
-| T6 | Recovery before approval | End the drill, wait for OK, then approve | `recheck` stops under rule 4 |
-| T7 | Start failure | Point the rule at an unusable role, then restore it | `capstone-dr-promotion-start-failed` notifies |
-| **T8** | **Real promotion** | `promotion_mode = "failover"`, with a real path failure as in Phase 1 T5 run 2. The user approves | Tokyo is the writer and accepts a test write. Record the duration |
-| T9 | Already promoted | Start by hand after T8, with `AlarmCheck=skip` | Stops under rule 1 |
-| T10 | Failback | §9.3 | Singapore is the writer. The primary plan is clean |
-
-**T8 is disruptive.** The application is down from T8 until T10 finishes, Singapore storage is rebuilt, and recent writes may be lost. It needs its own go-ahead, and the user runs it. T3 cannot be used for it, because a drill always forces a dry run.
-
-Accepted when:
-- T0 to T10 pass
-- resources exist only in ap-northeast-1 (IAM is global)
-- no Phase 1 resource has changed, apart from the topic name
-- `fmt` and `validate` pass
+The feature is accepted when its "Finished when" criteria are met.
 
 ---
 
