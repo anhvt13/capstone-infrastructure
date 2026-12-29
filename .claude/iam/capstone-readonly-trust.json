@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OnlyMyIdentity",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::249899229305:user/anh-lab-aws" },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}

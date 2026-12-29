@@ -128,7 +128,7 @@ None of these block steps 1 to 4. P1 to P4 are needed before step 5, and P5 and 
 | `approver.tf` | Approver policy | Not attached |
 | `outputs.tf` | Runbook name, rule ARN, approver policy ARN | The rule ARN is needed for replays |
 
-**Done when:** `fmt` and `validate` pass, and a mocked `terraform test` shows 13 resources in both modes, with the failover permission present only in `failover` mode.
+**Done when:** `fmt` and `validate` pass. The mocked `terraform test` is skipped (decision 2026-12-28): the resource count and the failover permission are checked in the plan review of step 5.
 
 **Stop here: you review the code.**
 
@@ -141,43 +141,13 @@ None of these block steps 1 to 4. P1 to P4 are needed before step 5, and P5 and 
 
 ### Step 6: safe tests, in `dry_run`
 
-The role has no permission to fail over in this mode, so none of these can move the database.
-
-| Order | Test | Action | Expected |
-|---|---|---|---|
-| 1 | **T2** replay | Replay a CONFIRMED event from the Phase 1 archive, filtered to the new rule only | The run stops under rule 4. Settles V2 and Phase 1 T8 |
-| 2 | **T4** rejected | Start by hand with `AlarmCheck=skip`, then reject | `notifyNotApproved`. Settles V1 |
-| 3 | **T4** timed out | Apply with `approval_timeout_seconds=60`, start by hand, wait. Then re-apply the default | `notifyNotApproved`. Also settles V3: the new document version is the one that runs |
-| 4 | **T3** drill | Phase 1 `drill_level = "confirmed"`. Leave the approval waiting | The evidence report, marked as a drill, and one approval request. Settles V8 |
-| 5 | **T5** duplicate | While that run waits, start a second one | The second stops under rule 3 |
-| 6 | **T3** finish | Approve the first run as `architecting-role` | Dry-run message. The writer is unchanged. Settles V7 |
-| 7 | **T6** recovery | Start a run while still in ALARM, end the drill, wait for OK, then approve | Stops under rule 4 after approval |
-| 8 | **T7** start failure | Remove the trigger role's inline policy, replay the event, then re-apply | `capstone-dr-promotion-start-failed` notifies |
-
-One Phase 1 drill covers tests 4 to 7. Afterwards, plans in both projects must show no changes.
+Run stage 3 (T2 to T7) of `.claude/plans/db_promotion_test_plan.md`. The role has no permission to fail over in this mode.
 
 **Stop here: the next step takes the application down. It needs your go-ahead.**
 
 ### Step 7: real promotion and failback (T8 to T10)
 
-Expect a few hours. The Singapore application is down from step 2 to step 9.
-
-| # | Action | Check |
-|---|---|---|
-| 1 | Freeze changes to `aws-infrastructure/`. Take the snapshot (P6). Apply with `promotion_mode = "failover"` | The plan changes only the runbook role policy and the trigger parameters |
-| 2 | Remove the port 5432 rule on the Singapore DB security group that allows RDS Proxy | CONFIRMED fires in about 6 minutes |
-| 3 | Read the evidence and approve as `architecting-role` | It should show Aurora available in Singapore. In a real incident you would reject; here it is the test |
-| 4 | **T8:** wait for `notifyPromoted` | Tokyo is the writer. Record the time from approval to promoted. Settles V6 |
-| 5 | **T9:** start by hand with `AlarmCheck=skip` | Stops under rule 1 |
-| 6 | Deploy the Tokyo stack with the existing workflow, then write a test row through its bastion | The write succeeds. This also rehearses spec §9.1 step 3 |
-| 7 | Claude runs a primary `terraform plan`. **Plan only, never apply while Tokyo is the writer** | Record the drift (V4) and the lag metrics (V5) |
-| 8 | **T10:** wait until Singapore is back as a secondary and `available`, then run the switchover from spec §9.3 | Singapore is the writer, and the test row is there |
-| 9 | Primary `terraform plan`. It should show **only** the removed security group rule. You apply it | The application recovers, the alarms return to OK, and a second plan is clean |
-| 10 | Remove the Tokyo stack with the clean-up workflow, region **ap-northeast-1** | Choosing ap-southeast-1 by mistake would destroy the primary and both clusters |
-
-**Why the security group rule is restored only in step 9:** it normally comes back by applying the primary, and that must not happen while Tokyo is the writer.
-
-**If the plan in step 9 shows anything else**, especially a replace or destroy of a cluster, stop. Do not apply. We look at the cause first.
+Run stage 4 of the test plan. The application is down until T10 ends.
 
 ### Step 8: normal mode and documentation
 
@@ -226,9 +196,7 @@ Steps 1 to 4 can start before Phase 1 is applied. Step 5 cannot.
 
 ## 8. Finished when
 
-- T0 to T10 pass, and V1 to V7 are closed or recorded.
-- Singapore is the writer again, and plans in the primary, `dr-detection/` and `dr-promotion/` are clean.
-- Phase 1 has no change other than the topic name.
+- The "Finished when" criteria of the test plan are met.
 - `promotion_mode` is `failover`.
 - Running cost is under 1 USD a month. Step 7 costs extra for a few hours of the Tokyo stack and for rebuilding Singapore storage (not estimated).
 

@@ -4,7 +4,7 @@
 variable "promotion_mode" {
   description = "\"dry_run\" runs everything except the failover, and the role cannot fail over. \"failover\" is the full flow. Set it before an outage"
   type        = string
-  default     = "failover"
+  default     = "dry_run"
 
   validation {
     condition     = contains(["dry_run", "failover"], var.promotion_mode)

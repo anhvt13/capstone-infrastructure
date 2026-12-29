@@ -49,7 +49,7 @@
 For local development, `docker-compose.yml` runs the services with Eureka for service discovery, in place of Service Connect.
 
 
-## Project Architecture Overview
+## High Level Architecture 
 
 ![Project Architecture Diagram](images/Capstone-Architecting-v2.jpg)
 
