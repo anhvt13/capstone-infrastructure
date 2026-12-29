@@ -1,16 +1,5 @@
 # Cloud-Native Capstone Microservices
 
-Project: Capstone  
-Architecture: Spring Boot Microservices on cloud-native infrastructure  
-Cloud Provider: Amazon Web Services  
-Infrastructure as Code: Terraform  
-Application Runtime: Spring Boot / Java  
-Container Platform: Amazon ECS Fargate  
-CI/CD: GitHub Actions  
-Primary Region: Singapore (ap-southeast-1)  
-DR Region: Tokyo (ap-northeast-1)  
-Architecture Style: Microservices, API Gateway Pattern, Multi-Region Disaster Recovery  
-
 ## Project Overview
 ### Introduction
  - This project demonstrates the design, implementation and deployment of a cloud-native microservices platform using Spring Boot and Amazon Web Services.
@@ -19,110 +8,50 @@ Architecture Style: Microservices, API Gateway Pattern, Multi-Region Disaster Re
  - Infrastructure provisioning and application deployment are managed through Terraform and GitHub Actions, providing repeatable infrastructure deployment and automated CI/CD workflows.
  - Beyond application deployment, the platform incorporates security controls, database connection management, observability, performance testing and a multi-region Pilot Light disaster recovery strategy.
 
-### Project Objective
- - Design and implement a modular Spring Boot microservices architecture.
- - Deploy independently containerized services on AWS.
- - Establish secure communication between microservices.
- - Implement centralized application entry through the BFF pattern.
- - Provide reliable database access using Aurora PostgreSQL and RDS Proxy.
- - Implement authentication and authorization using Spring Security / Amazon Cognito.
- - Automate infrastructure provisioning through Terraform.
- - Automate application build and deployment using GitHub Actions.
- - Monitor application health and infrastructure performance.
- - Design a multi-region disaster recovery solution.
- - Evaluate architecture decisions through technical trade-off analysis.
+### Objective
+
+| Objective                                         | How the platform meets it                                                                                                   | 
+|---------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| **Verify every caller**                           | User tokens are checked at the edge and again in the BFF. Calls between services need both a client certificate and a token | 
+| **Release safely**                                | Blue/green deployments. A new `driver-service` version must pass a health check over mTLS before it receives traffic        | 
+| **Protect the database from application scaling** | RDS Proxy limits connections, and Valkey absorbs repeated reads                                                             | 
+| **Survive the loss of a region**                  | Aurora replicates to Tokyo. Detection is automatic, and promotion needs human approval                                      | 
+| **Make infrastructure repeatable**                | Both regions use the same Terraform code, and changes are planned on a pull request                                         | 
+| **Keep long-lived credentials out of delivery**   | GitHub Actions uses OIDC, and application secrets are kept in Secrets Manager                                               |
+
 
 ### Feature
- - View Drivers - List all drivers with team
- - Add Driver - Create new driver record
- - Delete Driver - Remove driver record
- - Update Driver  - Modify driver record
+| Capability                                           | Endpoint on the BFF   | Access                                 |
+|------------------------------------------------------|-----------------------|----------------------------------------|
+| List drivers, in pages, with an optional team filter | `GET /drivers`        | Signed-in user                         |
+| View one driver                                      | `GET /driver/{id}`    | Signed-in user                         |
+| Add a driver                                         | `POST /driver`        | Signed-in user with the `openid` scope |
+| Remove a driver                                      | `DELETE /driver/{id}` | Signed-in user with the `openid` scope |
+| Check health through to `driver-service`             | `GET /driver/health`  | Public. Also used to detect an outage  |
 
 ### Technology Stack
-The platform is built using a layered architecture, combining Spring Boot microservices, AWS managed services, Infrastructure as Code, and automated CI/CD pipelines.
 
-#### Application Layer — Backend Microservices
-| Technology        | Purpose                                                              |
-|-------------------|----------------------------------------------------------------------|
-| Java/ Spring Boot | Core backend development and independently deployable microservices  |
-| Spring Web        | RESTful API development and HTTP request handling                    |
-| Spring Security   | Authentication, authorization, and security configuration            |
-| Spring Data/ JPA  | Database access, persistence, and object-relational mapping          |
-| Maven             | Dependency management, application compilation, and build automation |
-| JUnit             | Unit and integration testing                                         |
+| Concern                   | Technology                                             | Role in this platform                                                                   |
+|---------------------------|--------------------------------------------------------|-----------------------------------------------------------------------------------------|
+| **Application**           | Java 26, Spring Boot, Spring Security, Spring Data JPA | Two independently deployed services                                                     |
+| **Compute**               | ECS on Fargate (ARM64), ECR                            | Runs containers with no hosts to patch                                                  |
+| **Service communication** | ECS Service Connect, mutual TLS                        | Finds and balances calls to `driver-service`, and proves both sides' identity           |
+| **Edge**                  | CloudFront, Lambda@Edge, Application Load Balancer     | HTTPS entry point, caching, early token rejection and routing                           |
+| **Identity**              | Amazon Cognito, Google, OAuth 2.0 / OIDC               | One token issuer for users and services                                                 |
+| **Data**                  | Aurora PostgreSQL Global Database (Serverless v2)      | System of record, replicated to Tokyo                                                   |
+| **Data access**           | RDS Proxy, HikariCP, ElastiCache Serverless for Valkey | Bounds connections and reduces repeated reads                                           |
+| **Network**               | VPC, NAT gateway, VPC endpoints, security groups       | Separate public, private and database subnets. Services and data have no public address |
+| **Secrets and access**    | Secrets Manager, IAM roles, SSM                        | Injects secrets at task start. Operators use a private bastion host                     |
+| **Observability**         | CloudWatch Logs, Container Insights, alarms            | Logs, container metrics and DR alarms                                                   |
+| **Disaster recovery**     | EventBridge, Lambda, SSM Automation, SNS               | Detects an outage, asks for approval, promotes and reports                              |
+| **Delivery**              | Terraform, GitHub Actions with OIDC                    | Plans, reviews and applies changes with short-lived credentials                         |
 
-#### API Communication & Identity Security
-| Technology                           | Purpose                                                                        |
-|--------------------------------------|--------------------------------------------------------------------------------|
-| REST API/ Backend-for-Frontend (BFF) | Client-facing API layer and communication between backend services             |
-| Amazon ECS Service Connect           | Service discovery and internal communication between ECS microservices         |
-| Mutual TLS (mTLS)                    | Secured service-to-service communication and client certificate authentication |
-| Spring Security                      | Application-level authentication and authorization framework                   |
-| Amazon Cognito                       | Identity management, user authentication, and token issuance                   |
-| JSON Web Token (JWT)                 | Carries signed authentication and authorization claims                         |
-| Lambda@Edge                          | Performs JWT validation at the CloudFront edge                                 |
-| AWS Secrets Manager                  | Secure storage and retrieval of credentials and sensitive configuration        |
-| AWS IAM/IAM Roles                    | Fine-grained access control for AWS resources and application workloads        |
-
-#### Data Management & Persistence
-| Technology                  | Purpose                                                                                               |
-|-----------------------------|-------------------------------------------------------------------------------------------------------|
-| Amazon Aurora PostgreSQL    | Relational database supporting transactional application workloads                                    |
-| Aurora Global Database      | Cross-region database replication supporting disaster recovery                                        |
-| Amazon RDS Proxy            | Database connection pooling, connection management, and improved application-to-database connectivity |
-| HikariCP                    | Application-level JDBC connection pooling                                                             |
-| Amazon ElastiCache (Valkey) | Distributed in-memory data stored and reduce database load                                            |
-
-#### Containerization & Compute
-| Technology              | Purpose                                                                                             |
-|-------------------------|-----------------------------------------------------------------------------------------------------|
-| Docker                  | Containerization of Spring Boot microservices                                                       |
-| Amazon ECR              | Private container image registry                                                                    |
-| Amazon ECS/ AWS Fargate | Container orchestration and Serverless container compute                                            |
-| ECS Task Definitions    | Define application containers, resources, environment variables, secrets, and runtime configuration |
-| EC2                     | Bastion host as single secure entry point connect to private resources (Aurora, Valkey)             |
-| AWS Lambda              | Executes logic as serverless modelization                                                           |
-
-#### Networking & Content Delivery
-| Technology                             | Purpose                                                                       |
-|----------------------------------------|-------------------------------------------------------------------------------|
-| Amazon VPC                             | Isolated networking environment for AWS workloads                             |
-| Subnets, Internet Gateway, Route Table | Network segmentation and traffic routing                                      |
-| NAT Gateway/ VPC Endpoints             | Outbound internet access and private connectivity to AWS services             |
-| Security Groups / NACLs                | Stateful and stateless network access control                                 |
-| Application Load Balancer (ALB)        | HTTP routing and traffic distribution to application services                 |
-| Amazon CloudFront                      | Global content delivery, HTTPS entry point, edge routing, and reduced latency |
-
-#### Infrastructure Automation & CI/CD
-| Technology                | Purpose                                                                  |
-|---------------------------|--------------------------------------------------------------------------|
-| Terraform                 | Infrastructure provisioning, configuration, and lifecycle management     |
-| Terraform Modules         | Reusable and modular infrastructure components                           |
-| Terraform State           | Tracks deployed infrastructure and resource relationships                |
-| GitHub                    | Source code management and collaboration                                 |
-| GitHub Actions            | Automated CI/CD workflows                                                |
-| GitHub Actions OIDC       | Secure federated authentication between GitHub and AWS                   |
-| ECS Deployment Management | Automates how containerized applications are rolled out, updated, scaled |
-
-#### Observability & Monitoring
-| Technology                                | Purpose                                                                                    |
-|-------------------------------------------|--------------------------------------------------------------------------------------------|
-| Amazon CloudWatch Logs, Metrics & Alarms  | Centralized logging, performance monitoring, and operational alerting                      |
-| CloudWatch Synthetics                     | End-to-end availability monitoring through synthetic requests                              |
-| Amazon EventBridge                        | Event-driven integration between monitoring, incident detection, and automation components |
-
-#### Disaster Recovery & Resilience
-| Technology             | Purpose                                                                                    |
-|------------------------|--------------------------------------------------------------------------------------------|
-| Aurora Global Database | Cross-region database replication                                                          |
-| AWS Step Functions     | Orchestrates disaster recovery workflows                                                   |
-| Amazon DynamoDB        | Stores incident state, health signals, approval records, and recovery workflow metadata    |
-| Amazon SNS             | Sends operator notifications and disaster recovery alerts                                  |
+For local development, `docker-compose.yml` runs the services with Eureka for service discovery, in place of Service Connect.
 
 
 ## Project Architecture Overview
 
-![Project Architecture Diagram](images/Capstone-Architecting.jpg)
+![Project Architecture Diagram](images/Capstone-Architecting-v2.jpg)
 
 ### Microservices Architecture
 ***
