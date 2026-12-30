@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "monitor = detection on, or end a drill | drill = start a drill | off = detection off"
+        description: "monitor = check the real primary (run this to stop a drill) | drill = fake an outage, dry run only | off = stop checking. Failover mode is set in dr-promotion, not here"
         required: true
         type: choice
         default: monitor
