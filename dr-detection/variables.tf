@@ -63,16 +63,6 @@ variable "confirmed_evaluation_periods" {
 }
 
 # =====================
-# Notifications
-# =====================
-variable "alert_email_endpoints" {
-  description = "Email addresses that receive the alerts. Set in terraform.tfvars, which is gitignored. Never commit an address"
-  type        = list(string)
-  default     = []
-  sensitive   = true
-}
-
-# =====================
 # Regions and tags
 # =====================
 variable "primary_region" {

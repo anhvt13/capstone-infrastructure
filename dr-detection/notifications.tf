@@ -1,8 +1,3 @@
-locals {
-  # Keyed by a short hash, so resource addresses and plan output never show an email address.
-  alert_emails_by_key = { for email in toset(var.alert_email_endpoints) : substr(sha256(email), 0, 8) => email }
-}
-
 # Not encrypted with the AWS-managed SNS key: CloudWatch alarms cannot publish to such a topic.
 # The "Automation" prefix is required: Phase 2 sends its approval requests here with the SSM aws:approve action.
 resource "aws_sns_topic" "dr_alerts" {
@@ -37,11 +32,15 @@ resource "aws_sns_topic_policy" "dr_alerts" {
   policy = data.aws_iam_policy_document.dr_alerts.json
 }
 
-# Each recipient must confirm the subscription from the email that AWS sends.
-resource "aws_sns_topic_subscription" "dr_alerts_email" {
-  for_each = nonsensitive(toset(keys(local.alert_emails_by_key)))
+# The email subscription is managed outside Terraform, so that no address reaches a plan file, a log or
+# a public artifact. Subscribe by hand, then confirm from the email that AWS sends:
+#   aws sns subscribe --region ap-northeast-1 --protocol email \
+#     --topic-arn <ARN of Automation-capstone-dr-alerts> --notification-endpoint <address>
+# This block stops tracking the earlier subscription without deleting it.
+removed {
+  from = aws_sns_topic_subscription.dr_alerts_email
 
-  topic_arn = aws_sns_topic.dr_alerts.arn
-  protocol  = "email"
-  endpoint  = local.alert_emails_by_key[each.key]
+  lifecycle {
+    destroy = false
+  }
 }
