@@ -1,0 +1,268 @@
+# Plans dr-detection/ on pull requests, and applies it from a manual run after "prod" approval.
+# Specification: .claude/specs/dr_detection_pipeline_spec.md
+#
+# Upstream dependency: the "Capstone Infrastructure Deployment" workflow has deployed the primary region.
+# The alert email subscription is managed outside Terraform.
+
+name: DR Detection Deployment
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "dr-detection/**"
+      - ".github/workflows/dr-detection-deployment.yml"
+
+  # There is deliberately no "push" trigger: a merge must not change detection.
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "monitor = detection on, or end a drill | drill = start a drill | off = detection off"
+        required: true
+        type: choice
+        default: monitor
+        options:
+          - monitor
+          - drill
+          - "off"
+
+# Each job asks for what it needs.
+permissions: {}
+
+# Manual runs share one group, so two applies cannot overlap. Each pull request has its own group,
+# so a pull request cannot hold up a drill.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('dr-detection-pr-{0}', github.event.pull_request.number) || 'dr-detection-manual' }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-1
+  TF_WORKING_DIR: dr-detection
+  # The same version in the plan and apply jobs, so that the saved plan can be applied.
+  TF_VERSION: "1.16.0"
+  DEPLOY_ROLE_ARN: arn:aws:iam::249899229305:role/github-actions-infrastructure-deployment-role
+
+jobs:
+  # =====================================================================
+  # Claude code review. Comments only, and no AWS access:
+  # no "id-token" permission, because the deployment role accepts pull request runs.
+  # =====================================================================
+  claude-review:
+    name: Claude Code Review
+    if: |
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Review against CLAUDE.md and REVIEW.md
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "code-review@claude-plugins-official"
+          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+          claude_args: >-
+            --allowedTools "mcp__github_inline_comment__create_inline_comment"
+            --append-system-prompt "Also check every change against REVIEW.md. Label each finding Block or Warn."
+
+  # =====================================================================
+  # Plan. Runs for pull requests from this repository and for manual runs.
+  # =====================================================================
+  plan:
+    name: Terraform Plan
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      apply: ${{ steps.operation.outputs.apply }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Select Operation
+        id: operation
+        env:
+          OPERATION: ${{ inputs.operation || 'pull-request' }}
+        run: |
+          case "$OPERATION" in
+            pull-request)           enabled=true;  drill=none;      apply=false ;;
+            monitor)                enabled=true;  drill=none;      apply=true  ;;
+            drill)                  enabled=true;  drill=confirmed; apply=true  ;;
+            off)                    enabled=false; drill=none;      apply=true  ;;
+            *) echo "::error::Unknown operation: $OPERATION"; exit 1 ;;
+          esac
+          {
+            echo "name=$OPERATION"
+            echo "detection_enabled=$enabled"
+            echo "drill_level=$drill"
+            echo "apply=$apply"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unit Test Health-Check Function
+        working-directory: dr-detection/function/primary-health-check
+        run: node --test
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform Format Check
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform fmt -check -recursive
+
+      - name: Check the Primary Is Deployed
+        run: |
+          if ! aws s3 cp --region ap-southeast-1 \
+              s3://capstone-terraform-state-249899229305-ap-southeast-1-an/infras/primary/terraform.tfstate - \
+              | jq -e '.outputs.capstone_alb_dns.value // empty' > /dev/null; then
+            echo "::error::The primary state has no capstone_alb_dns output. Deploy the primary infrastructure first."
+            exit 1
+          fi
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init -input=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform validate
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          DETECTION_ENABLED: ${{ steps.operation.outputs.detection_enabled }}
+          DRILL_LEVEL: ${{ steps.operation.outputs.drill_level }}
+          # A pull request plan takes no lock, so an open pull request never blocks an apply.
+          LOCK: ${{ github.event_name != 'pull_request' }}
+        run: |
+          terraform plan \
+            -input=false \
+            -lock="$LOCK" \
+            -var="detection_enabled=$DETECTION_ENABLED" \
+            -var="drill_level=$DRILL_LEVEL" \
+            -out=tfplan
+
+      - name: Summarise the Plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          OPERATION: ${{ steps.operation.outputs.name }}
+          DETECTION_ENABLED: ${{ steps.operation.outputs.detection_enabled }}
+          DRILL_LEVEL: ${{ steps.operation.outputs.drill_level }}
+        run: |
+          # Only the counts are read: the full JSON holds values that must not be printed.
+          counts=$(terraform show -json tfplan | jq -r '
+            [.resource_changes[]?.change.actions] as $a |
+            "add \([$a[] | select(index("create"))] | length), " +
+            "change \([$a[] | select(. == ["update"])] | length), " +
+            "destroy \([$a[] | select(index("delete"))] | length)"')
+          {
+            echo "### Plan: $OPERATION"
+            echo "- detection_enabled: \`$DETECTION_ENABLED\`"
+            echo "- drill_level: \`$DRILL_LEVEL\`"
+            echo "- $counts"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Terraform Plan Artifact
+        if: steps.operation.outputs.apply == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dr-detection-tfplan-${{ github.sha }}
+          path: |
+            dr-detection/tfplan
+            dr-detection/.build/primary-health-check.zip
+          # ".build" is a hidden folder, and a saved plan does not rebuild the zip.
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  # =====================================================================
+  # Apply the saved plan, from main only, after "prod" approval.
+  # =====================================================================
+  apply:
+    name: Terraform Apply
+    if: |
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.apply == 'true'
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: prod
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init -input=false
+
+      - name: Download Terraform Plan Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dr-detection-tfplan-${{ github.sha }}
+          path: dr-detection
+
+      - name: Terraform Apply
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform apply -input=false tfplan
+
+      - name: Summarise the Detection State
+        if: always()
+        run: |
+          state=$(aws scheduler get-schedule --name capstone-dr-primary-health-check --query State --output text) || state=UNKNOWN
+          drill=$(aws lambda get-function-configuration --function-name capstone-dr-primary-health-check \
+            --query 'Environment.Variables.FORCE_FAIL' --output text) || drill=UNKNOWN
+          {
+            echo "### Detection state"
+            echo "- Health check: **$state**"
+            echo "- Drill: **$drill**"
+            if [ "$drill" = "true" ]; then
+              echo ""
+              echo "> **A DRILL IS ON.** Real outages cannot be seen. To end it, run this workflow with operation \`monitor\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

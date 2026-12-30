@@ -65,7 +65,7 @@ Real applies go through GitHub Actions (`.github/workflows/`), which use OIDC in
 
 ## Code review
 
-**Every rule in `REVIEW.md` is a rule of this file.** Any review, including the automated pull request review, must read `REVIEW.md`, check the change against it, quote the rule that is broken, and label the finding **Block** or **Warn**. Check the Block rules before anything else: secrets in Terraform, what a merge to `main` applies, both regions (`locals.share_resources`, create-once `count`), the promotion safety controls, new dependencies on Singapore in the recovery path, and the `dr-detection/` rules (health contract, alarm and topic names, drills, workflow permissions).
+**Every rule in `REVIEW.md` is a rule of this file.** Any review, including the automated pull request review, must read `REVIEW.md`, check the change against it, quote the rule that is broken, and label the finding **Block** or **Warn**. Check the Block rules before anything else: secrets in Terraform, what a merge to `main` applies, both regions (`locals.share_resources`, create-once `count`), the promotion safety controls, new dependencies on Singapore in the recovery path, and the `dr-detection/` rules (health contract, alarm and topic names, drills).
 
 ## Other files
 - `docker-compose.yml` is for running the app locally. It builds the sibling repos (`../capstone-bff-client`, `../capstone-driver-service`, `../eureka-server`) and mounts `../certs`. It is not used by AWS.
