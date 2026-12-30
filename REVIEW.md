@@ -27,7 +27,6 @@ These rules come from how this repository can break. `CLAUDE.md` explains the ar
 | `drill_level` stays `none` by default, and no committed value or automatic run turns a drill on | A drill hides real outages while it runs |
 | Singapore is only read. No resource is created with the `aws.primary` provider | Detection must keep working when Singapore does not |
 | No email address in code, plan output, logs or artifacts | The repository is public |
-| A job that runs on pull requests and reads their content has no `id-token: write`. Apply runs only from `main`, after `prod` approval | The deployment role accepts pull request runs |
 
 ## Warn
 

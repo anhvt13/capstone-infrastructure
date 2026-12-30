@@ -188,6 +188,10 @@ In `github-actions-infrastructure/modules/infras-role/`, attached to the role. I
 ### 5.4 Effect on other workflows
 The role also accepts pull requests from this repository, so the new permissions are available to pull request runs too. This is accepted with D1.
 
+**Accepted risk: the `plan` job (reviewer, 2026-12-30).** It runs on pull requests with `id-token: write`, and it executes their content (`node --test`, `terraform plan`). Code in a pull request can therefore use the deployment role before anyone approves anything.
+- **What limits it:** pull requests from forks are skipped, so only someone who can push to this repository can trigger it.
+- **What would close it:** a read-only role for pull request plans, and a deployment role that refuses pull request runs. Both are out of scope (section 8).
+
 ## 6. Prerequisites
 - The primary infrastructure is deployed. `dr-detection` reads `capstone_alb_dns` from its state.
 - Run `off` **before** you destroy the primary. Afterwards the plan cannot read the ALB name, so the workflow cannot turn detection off.

@@ -183,6 +183,7 @@ Runs 3 and 4 are the same drill as test T3, so do them together and record both.
 
 ## 7. Accepted risks
 - Pull request runs can use the new permissions, because they share the role (spec 5.4).
+- The `plan` job executes pull request content with `id-token: write`, so that code can use the deployment role without approval. Forks are skipped (spec 5.4).
 - Plans in a public repository show resource names and the ALB address in the log.
 - Pull requests that do not touch `dr-detection/` are not reviewed (D6).
 - Reviews share the Pro usage limits, so heavy local use can make a review fail (D7).
