@@ -110,7 +110,7 @@ claude-review:
 - **The plugin checks only `CLAUDE.md`.** So `CLAUDE.md` must state that the `REVIEW.md` rules are part of it. The system prompt above is a second reminder. Check A10 proves whether it works.
 - The action reads `CLAUDE.md` from the base branch, so the rules must be on `main` first.
 - The plugin stops if Claude has already commented on the pull request. Expect one review per pull request, not one per push.
-- The action is pinned to a commit SHA, not `@v1` as in the example.
+- The action uses the `@v1` tag, not a commit SHA (reviewer, 2026-12-31). New releases are picked up automatically.
 
 **Scope (decision D6):** the review is part of this workflow, so it runs only on pull requests that change `dr-detection/**` or this workflow file. It reviews the whole diff of such a pull request, including other folders. A pull request that changes only other folders is **not reviewed**.
 
