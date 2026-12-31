@@ -77,7 +77,8 @@ You merge it to `main`. These files are outside `aws-infrastructure/`, so the me
 | Roles | `CreateRole`, `GetRole`, `UpdateRole`, `UpdateAssumeRolePolicy`, `DeleteRole`, `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy`, `ListRolePolicies`, `ListAttachedRolePolicies`, `ListInstanceProfilesForRole`, `TagRole`, `UntagRole` | The two `capstone-dr-health-check-*` roles, by full name |
 | Pass role | `iam:PassRole`, only to `lambda.amazonaws.com` and `scheduler.amazonaws.com` | The same two roles |
 | Scheduler | `CreateSchedule`, `GetSchedule`, `UpdateSchedule`, `DeleteSchedule` | `schedule/default/capstone-dr-primary-health-check` |
-| Alarms | `PutMetricAlarm`, `PutCompositeAlarm`, `DeleteAlarms`, `ListTagsForResource`, `TagResource`, `UntagResource` | `alarm:capstone-dr-*` |
+| Alarms | `PutMetricAlarm`, `DeleteAlarms`, `ListTagsForResource`, `TagResource`, `UntagResource` | `alarm:capstone-dr-*` |
+| Composite alarm | `PutCompositeAlarm` | `*`, because AWS allows no narrower scope. The role can therefore create or overwrite any composite alarm in the account |
 | Alarm reads | `DescribeAlarms` | `*`, because composite alarms need it |
 | Event rule | `PutRule`, `DescribeRule`, `DeleteRule`, `PutTargets`, `RemoveTargets`, `ListTargetsByRule`, `ListTagsForResource`, `TagResource`, `UntagResource` | `rule/capstone-dr-detection-audit` |
 | Archive and bus | `CreateArchive`, `DescribeArchive`, `UpdateArchive`, `DeleteArchive`, `DescribeEventBus` | `archive/capstone-dr-detection-archive`, `event-bus/default` |
@@ -85,7 +86,9 @@ You merge it to `main`. These files are outside `aws-infrastructure/`, so the me
 | Log policy | `PutResourcePolicy`, `DescribeResourcePolicies`, `DeleteResourcePolicy` | `*`, because it is an account-level setting |
 | SNS | `CreateTopic`, `GetTopicAttributes`, `SetTopicAttributes`, `ListTagsForResource`, `TagResource`, `UntagResource` | `Automation-capstone-dr-alerts` |
 
-All regional resources are in `ap-northeast-1`. This list comes from reading the code and has not been tested against AWS. If a run is denied an action, we add only that action.
+All regional resources are in `ap-northeast-1`. This list comes from reading the code. If a run is denied an action, we add only that action.
+
+**Found in a run, 2026-12-30:** `PutCompositeAlarm` was denied while limited to the alarm ARNs. The run had already deleted the CONFIRMED alarm, so it was missing until a run could create it again. The action now has its own statement on `*`.
 
 You merge 2b, then run the "Infrastructure Deployment Role Initialize" workflow. **It applies right after its `prod` approval, without waiting for you to read the plan,** so review the code before you approve.
 
@@ -126,7 +129,7 @@ Create `.github/workflows/dr-detection-deployment.yml`, as in spec section 2.
 | Artifact | Manual runs only. Contains `tfplan` and `.build/`, with `include-hidden-files: true` |
 | Apply condition | `workflow_dispatch` and `refs/heads/main` |
 | Input safety | Inputs reach the shell through `env:`, never directly inside a script |
-| Review action | Pinned to the commit of `v1`, with the version in a comment |
+| Review action | The `@v1` tag, so new releases are picked up automatically (changed 2026-12-31) |
 
 **Done when:** the YAML parses, unit tests, `fmt` and `validate` pass, and Claude has checked the file against `REVIEW.md`.
 
