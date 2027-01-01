@@ -1,0 +1,189 @@
+cases:
+  - name: pr-136
+    base: 802c3468b41bd55202cd8e20572d680cca8ad001
+    head: 235433fd1c24239b62c5e2d1c0e6a03432197cc0
+    expected_findings:
+      - file: aws-infrastructure/modules/container/main.tf
+        line: 90
+        severity: important
+        summary: "REDIS_HOST is listed under secrets with a plain hostname as valueFrom. ECS reads valueFrom as a Secrets Manager or Parameter Store reference, so it belongs under environment."
+        failure_scenario: A new driver-service task treats cache.example.internal as a parameter name and fails to start.
+    source: fixed in PR 138
+  - name: pr-72
+    base: 0534c26657db5bda8f7d388a37b30f86b48dabfc
+    head: a12b79e1e1df953121c12f4abdc5e7bb9664a42a
+    expected_findings:
+      - file: aws-infrastructure/modules/database/main.tf
+        line: 66
+        severity: important
+        summary: "The primary and replica Aurora instances use the same identifier, which must be unique."
+        failure_scenario: "Apply creates one instance, then fails on the second because the identifier already exists."
+    source: fixed in PR 78
+  - name: pr-82
+    base: c7caff1d4a5a4107122ccd945d86aaf53947e627
+    head: ca1f88383fb48384c113ee6d050c0943d6c9960e
+    expected_findings:
+      - file: aws-infrastructure/modules/database/main.tf
+        line: 31
+        severity: important
+        summary: "The DR DB subnet group has no provider = aws.tokyo, so it is created in the primary region with Tokyo subnet IDs."
+        failure_scenario: Singapore receives subnet-0abc from Tokyo and rejects it as not found.
+      - file: aws-infrastructure/modules/database/main.tf
+        line: 158
+        severity: important
+        summary: "The DR cluster instances have no provider = aws.tokyo, so they are requested in the primary region for a cluster that exists only in Tokyo."
+        failure_scenario: Creating the DR instance fails because Singapore has no cluster named capstone-dr-cluster.
+      - file: aws-infrastructure/modules/database/main.tf
+        line: 135
+        severity: important
+        summary: "The secondary cluster of the global database sets database_name, master_username and manage_master_user_password. A secondary inherits these from the primary, and managed master passwords are not supported with a global database."
+        failure_scenario: RDS rejects the request to create the Tokyo cluster with an invalid parameter combination.
+      - file: aws-infrastructure/modules/database/main.tf
+        line: 129
+        severity: important
+        summary: The DR cluster joins an encrypted global database but sets no kms_key_id for a key in Tokyo.
+        failure_scenario: Creating the encrypted cross-region secondary fails because no key in Tokyo is named.
+      - file: aws-infrastructure/modules/database/main.tf
+        line: 165
+        severity: important
+        summary: The DR instances take availability_zone from a data source that uses the primary region provider.
+        failure_scenario: "A Tokyo instance asks for zone ap-southeast-1a, which does not exist in Tokyo."
+      - file: aws-infrastructure/main.tf
+        line: 103
+        severity: important
+        summary: "The database module has a count of 0 in DR mode, but its outputs are still read with module.database[0]."
+        failure_scenario: A plan with enabled_dr=true fails with an invalid index error.
+    source: "fixed in PRs 83, 92, 96, 97, 98, 100, 103; fixed in PRs 85, 86"
+  - name: pr-57
+    base: 8a5c98a1e8da2f01591a648f1ab61551f166edcf
+    head: 7c9fe01e53d49ea603d5849fbaad3af869fff4bb
+    expected_findings: []
+  - name: pr-68
+    base: bda3177c7e18f57874f98f5b705be61bcd9c9e76
+    head: 6a5ad7b1823d87c2a01b90839146543b4e394fef
+    expected_findings: []
+  - name: pr-93
+    base: aae28d4ed87f92cd037106238584888ec777b8e8
+    head: 3b141a53ac8085a5a6e8f6b1a448d641f19c78d5
+    expected_findings: []
+
+  - name: pr-11
+    base: af9c2f6959dff515d247fb5ec4c1b112f370c157
+    head: 866c6acedbf24d02cb1a0164baa8386bf399a7fc
+    expected_findings:
+      - file: .github/workflows/bootstrap-secrets.yml
+        line: 13
+        severity: important
+        summary: "\"action: write\" is not a permission name. It must be \"actions: write\", so GitHub rejects the workflow."
+        failure_scenario: A manual run of the bootstrap workflow is refused because the workflow file is invalid.
+      - file: .github/workflows/bootstrap-secrets.yml
+        line: 115
+        severity: important
+        summary: "\"gh workflow run\" has no --repo and the job never checks out the repository, so gh cannot tell which repository to use."
+        failure_scenario: "The secrets are written, then the last step fails with \"not a git repository\"."
+    source: "fixed in PRs 12, 13"
+  - name: pr-14
+    base: 177b0a63be165002c30dead723c893a7d9f32ece
+    head: b1be920db575e6bc7dac129bccb665bf9c3bf794
+    expected_findings:
+      - file: .github/workflows/infrastructure-deployment.yml
+        line: 75
+        severity: important
+        summary: "The job condition reads inputs.ecs_desired_count, but the input is named ecs_desired_task."
+        failure_scenario: A manual run with ecs_desired_task set to 1 skips the apply job.
+    source: fixed in PR 15
+  - name: pr-22
+    base: daad721521b803302de986ae176c77aca82afbe7
+    head: 4a99ffef2b217a2913e46d22fcfa12d2d1bbc7f4
+    expected_findings:
+      - file: aws-infrastructure/modules/container/main.tf
+        line: 148
+        severity: important
+        summary: "appProtocol accepts http, http2 or grpc. \"https\" is not a valid value."
+        failure_scenario: Registering the driver-service task definition fails during apply.
+    source: fixed in PR 23
+  - name: pr-44
+    base: f18d96310c65a6d5ac5286e2e387341c481120c0
+    head: 1255c330e073d891e77d513ff0a9a6817a18878a
+    expected_findings:
+      - file: aws-infrastructure/modules/alb/main.tf
+        line: 129
+        severity: important
+        summary: "The managed policy AmazonECSInfrastructureRolePolicyForLoadBalancers has no service-role/ path, so this ARN does not exist."
+        failure_scenario: Apply fails because the policy cannot be found.
+    source: fixed in PR 45
+  - name: pr-61
+    base: b2aa11cd2c23bf9be29fd04284b5b3a172e996d1
+    head: fe7f93c035aafd6f79bd1a470f094686f57e0845
+    expected_findings:
+      - file: aws-infrastructure/modules/function/edge-authenticate-function/index.mjs
+        line: 1
+        severity: important
+        summary: "index.mjs is an ES module but uses require and exports.handler, which do not exist there."
+        failure_scenario: Every viewer request fails because the function cannot load.
+      - file: aws-infrastructure/modules/function/edge-authenticate-function/main.tf
+        line: 44
+        severity: important
+        summary: Lambda@Edge does not support environment variables.
+        failure_scenario: CloudFront refuses to associate the function version with the distribution.
+    source: "fixed in PRs 64, 65 and a later PR"
+  - name: pr-65
+    base: 71b4c70948e90bb079336a6229a6250994361ae0
+    head: e1c5b4b272c28cde7b46500634945e112bf06133
+    expected_findings:
+      - file: aws-infrastructure/modules/function/edge-authenticate-function/index.mjs
+        line: 10
+        severity: important
+        summary: "The handler arrow function lost its opening brace, so the file is a syntax error."
+        failure_scenario: "The function deploys, then fails to load on the first request."
+    source: fixed in PR 66
+  - name: pr-88
+    base: deacb5141a88fa7656842b50a19b2a60fd4928c5
+    head: beaf48edac0998d1cd0bc6c5bdfeec9fa9fef793
+    expected_findings:
+      - file: aws-infrastructure/main.tf
+        line: 37
+        severity: important
+        summary: "Primary mode now reads the database values from the primary remote state, which is the state this same run writes, when it should read the local module outputs."
+        failure_scenario: A first apply of the primary fails because the outputs are not in the state yet.
+    source: fixed in PR 89
+  - name: pr-106
+    base: 2737c7e00d1fa9b31ebad967c5a79cb6c6daabd9
+    head: 178abe07aad8454f799cdd9449268b7de7bdf436
+    expected_findings:
+      - file: aws-infrastructure/main.tf
+        line: 37
+        severity: important
+        summary: "The new root outputs are splat lists, but DR mode reads them from remote state without [0]."
+        failure_scenario: The DR plan passes a list where a string is required and fails.
+    source: fixed in PR 107
+  - name: pr-108
+    base: f86794d85dec851425085792d9c0e0d11abef062
+    head: ffae41b6c6714c940c4fbad58f06e980dc7a105a
+    expected_findings:
+      - file: aws-infrastructure/modules/iam/main.tf
+        line: 66
+        severity: important
+        summary: The S3 bucket policy principal is the role name. An AWS principal must be the role ARN.
+        failure_scenario: Apply fails because the bucket policy has an invalid principal.
+    source: fixed in PR 109
+  - name: pr-33
+    base: 52a7c481bc48c693ee3f7ad8ff577c42f52749a6
+    head: 488c262ab851db128651a4599cef9b33c99d9e2c
+    expected_findings: []
+  - name: pr-71
+    base: 3ae0a17d21559e541863ebfc0f4349e9c9fdfa21
+    head: 0534c26657db5bda8f7d388a37b30f86b48dabfc
+    expected_findings: []
+  - name: pr-94
+    base: 3b141a53ac8085a5a6e8f6b1a448d641f19c78d5
+    head: 06168159a100225745793f4392d28750ab842243
+    expected_findings: []
+  - name: pr-115
+    base: 59aeed3d196151b392439378a948581d25268bb9
+    head: 205197509b616d685ed149ffbcfa74f06956aaf8
+    expected_findings: []
+  - name: pr-137
+    base: 235433fd1c24239b62c5e2d1c0e6a03432197cc0
+    head: 4adbb27c29eb049f33cb1365f4f851fa8f294986
+    expected_findings: []
