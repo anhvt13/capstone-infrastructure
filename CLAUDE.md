@@ -71,6 +71,32 @@ Real applies go through GitHub Actions (`.github/workflows/`), which use OIDC in
 - `docker-compose.yml` is for running the app locally. It builds the sibling repos (`../capstone-bff-client`, `../capstone-driver-service`, `../eureka-server`) and mounts `../certs`. It is not used by AWS.
 - The `terraform.tfstate*` files on disk at the repo root and in `aws-infrastructure/` are stale local leftovers and are gitignored. The real state is in S3.
 
+## Code review eval (added 2026-12-31)
+
+**Why:** 
+- Evaluate /code-review: Claude finds pull requests that introduced a bug you fixed, and saves them as a test set. 
+- A bug got through review: find out why /code-review missed it, and close the gap with a `REVIEW.md` rule
+
+**What it measures:** the local `/code-review` command, guided by the working copy's `REVIEW.md`. The CI review job runs the `code-review` plugin instead, so the scores only approximate it.
+
+**How:**
+- The set is in `.claude/code-review/eval/`: `cases.yaml` (past PRs and expected findings) and `config.yaml` (`reps` and review level). Build and change it with `/eval-builder`.
+- The user approves every case, label and run. A run uses the user's Claude plan.
+- See the current size, cost and last scores with `claude code-review eval show`. Run with `claude code-review eval run --model claude-sonnet-5-6 --max-cost 10`. Keep the model the same between runs that are compared.
+- Add a case when a real bug is found and fixed. A healthy PR is one with no known bug.
+
+**Tuning `REVIEW.md`:**
+- Wait for about 20 bug PRs, then make two runs with nothing changed, to see how much scores move by chance.
+- Change one rule at a time, run again and compare. A rule must not name a case's file, function, PR or incident.
+- With `reps: 1` each PR is reviewed once. Set `reps: 3` before tuning.
+- From 20 bug PRs on, some cases become held-out test cases. Then do not open `cases.yaml`, and leave the eval folder out of searches.
+
+**Keep case details out of this file and `REVIEW.md`.** The reviewer reads them, so listing the expected bugs here would give it the answers.
+
+**Not in CI.** The eval runs by hand. A run that misses every bug still exits successfully, so it cannot gate a merge by itself.
+
+**Status 2026-12-31:** 12 bug PRs and 8 healthy PRs. The first run of this set (`reps: 1`) caught 18 of 19 expected findings. This is a rough baseline, not yet enough for tuning.
+
 ## DR testing guardrails (added 2026-12-28)
 
 **Why:** while planning how Claude helps test `dr-promotion/`, a review found two gaps. During testing, Claude prepares commands and checks results. The user runs everything that changes AWS and gives every approval.
@@ -81,7 +107,25 @@ Real applies go through GitHub Actions (`.github/workflows/`), which use OIDC in
 | `block-execute.sh` stopped `terraform apply` and `destroy`, but not the AWS CLI calls that can move the database or approve a run | Rule 7 blocks global cluster failover, switchover and removal, starting or signalling an automation, event replay, and security group ingress revocation. Rule 8 blocks the `architecting` profile and assuming `architecting-role`, because that role approves promotions |
 
 - **The hook is not a full barrier.** It matches command text, so it misses calls inside scripts or SDKs, operations not on its list, and `terraform test`, which creates real resources unless it is mocked.
-- **So Claude uses the read-only profile `readonly` for every AWS call** (`AWS_PROFILE=readonly`). Its policy and trust drafts are in `.claude/iam/`. The policy also denies `sts:AssumeRole`, so never attach it to the user `anh-lab-aws`: that would break the user's switch to `architecting-role`.
+- **So Claude uses only the read-only profile `readonly` for every AWS call** (`AWS_PROFILE=readonly`). The user `anh-lab-aws` is only for signing in; Claude never makes calls as that user. Its policy and trust drafts are in `.claude/iam/`. **Attach this policy only to the `readonly` role. Never attach it to the user `anh-lab-aws`.** The policy blocks switching to any other role (AWS calls this `sts:AssumeRole`). On the `readonly` role, that is what we want: Claude can't switch to a role with more power. On the user, it would block the user from switching to `architecting-role`, so the user couldn't approve a promotion.
+- **Setting up or updating the `readonly` role.** The user runs these from the repo root, with a profile that can manage IAM; Claude never runs them.
+  ```sh
+  # Only if the role doesn't exist: create it, trusting anh-lab-aws
+  aws iam create-role --role-name readonly \
+    --assume-role-policy-document file://.claude/iam/capstone-readonly-trust.json \
+    --profile architecting
+
+  # Add or update the permissions, on the role and not on the user
+  aws iam put-role-policy --role-name readonly \
+    --policy-name capstone-readonly \
+    --policy-document file://.claude/iam/capstone-readonly-policy.json \
+    --profile architecting
+
+  # Set up the local profile
+  aws configure set role_arn arn:aws:iam::249899229305:role/readonly --profile readonly
+  aws configure set source_profile default --profile readonly
+  ```
+  The trust draft allows only the user `anh-lab-aws`, so `default` must be signed in as that user, not as `architecting-role`.
 - **The user runs primary plans.** Planning `aws-infrastructure/` reads the Aurora master password, which `readonly` cannot do. Claude can plan `dr-detection/` and `dr-promotion/` with `-lock=false`.
 - **Not applied yet:** on 2026-12-28 the deployed runbook was still in `failover` mode. Apply the `dry_run` default before testing against a redeployed primary.
 
