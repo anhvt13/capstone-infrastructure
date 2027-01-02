@@ -41,7 +41,7 @@ Claude cannot see your terminal. It watches AWS for the effect of what you did.
 | Apply `dr-detection/` | The schedule or the drill setting changes | `scheduler get-schedule`, `lambda get-function-configuration` |
 | Start or replay a run | A new run appears, then waits or ends | `ssm describe-automation-executions` |
 | Approve or reject | The run leaves the approval step | `ssm get-automation-execution` |
-| Turn the drill on or off, or cut the connection | CONFIRMED changes | `cloudwatch describe-alarms` |
+| Turn the drill on or off, or stop `driver-service` | CONFIRMED changes | `cloudwatch describe-alarms`, `ecs describe-services` |
 | Remove the start permission, then replay | The start-failed alarm goes to ALARM | `cloudwatch describe-alarms` |
 | Fail over or switch back | The writer changes | `rds describe-global-clusters` |
 
@@ -52,7 +52,7 @@ Claude cannot see your terminal. It watches AWS for the effect of what you did.
 - During Stage 3, it also reports at once if the writer changes.
 - It works only while the Claude session is open and the Mac is awake. If it stops, say "T2 done", and Claude checks the AWS history instead.
 
-**What you must tell Claude,** because AWS does not show it: whether an email arrived, the result of a primary plan, and whether the test row is there.
+**What you must tell Claude,** because AWS does not show it: whether an email arrived, and the result of a primary plan.
 
 **The test log:** `.claude/reports/db_promotion_test_log.md`. Claude creates it at the first test and adds one row after each test, without changing earlier rows. A repeated test gets a new row.
 
@@ -115,34 +115,34 @@ The runbook cannot move the database in this stage, because its role has no perm
 
 **Why:** if there is no outage now, the runbook must stop by itself.
 
-| Step | Who | Do | Expect |
-|---|---|---|---|
-| 1 | You | Replay an old outage event (command below) | A run starts |
-| 2 | Claude | Checks the run | It stopped with **"Rule 4"**, and nobody was asked to approve |
-
-```sh
-aws events start-replay --replay-name dr-test-t2 \
-  --event-source-arn arn:aws:events:ap-northeast-1:249899229305:archive/capstone-dr-detection-archive \
-  --event-start-time 2026-12-25T06:44:00Z --event-end-time 2026-12-25T06:45:00Z \
-  --destination '{"Arn":"arn:aws:events:ap-northeast-1:249899229305:event-bus/default","FilterArns":["arn:aws:events:ap-northeast-1:249899229305:rule/capstone-dr-start-promotion"]}'
-```
-
-### T4a. You reject
-
-**Why:** "no" must mean no.
+The archive needs a CONFIRMED event to replay, so first make one with a short drill.
 
 | Step | Who | Do | Expect |
 |---|---|---|---|
-| 1 | You | Start a run (first command) | It prints a run ID, and the approval email arrives |
-| 2 | You | Reject it (second command) | You get a "not approved" email |
-| 3 | Claude | Checks the run | The failover step never ran |
+| 1 | You | Turn the drill on (command A) | After 5 to 6 minutes, CONFIRMED goes to ALARM and a run waits for approval |
+| 2 | Claude | Records the ALARM time and the run ID | The evidence email says **DRILL** |
+| 3 | You | Reject that run (command B) | The run ends. The failover step never ran |
+| 4 | You | Turn the drill off (command C) | |
+| 5 | Claude | Watches the health check and the alarm | CONFIRMED is OK and no run is active |
+| 6 | You | Replay the drill's outage event (command D) | A new run starts |
+| 7 | Claude | Checks the run | It stopped with **"Rule 4"**, and nobody was asked to approve |
 
 ```sh
-aws ssm start-automation-execution --document-name capstone-dr-promote-database \
-  --parameters "Mode=dry_run,AlarmCheck=skip"
+# A: drill on
+terraform -chdir=dr-detection apply -var="drill_level=confirmed"
 
+# B: reject the drill run
 aws ssm send-automation-signal --profile architecting \
   --automation-execution-id <run-id> --signal-type Reject
+
+# C: drill off
+terraform -chdir=dr-detection apply
+
+# D: replay. <start> and <end> are one minute around the ALARM time, in UTC
+aws events start-replay --replay-name dr-test-t2 \
+  --event-source-arn arn:aws:events:ap-northeast-1:249899229305:archive/capstone-dr-detection-archive \
+  --event-start-time <start> --event-end-time <end> \
+  --destination '{"Arn":"arn:aws:events:ap-northeast-1:249899229305:event-bus/default","FilterArns":["arn:aws:events:ap-northeast-1:249899229305:rule/capstone-dr-start-promotion"]}'
 ```
 
 ### T4b. Nobody answers
@@ -230,6 +230,8 @@ terraform -chdir=dr-detection apply
 | 5 | You | Replay the T2 event again, named `dr-test-t7-check` | A run starts and stops with "Rule 4" |
 | 6 | Claude | Checks the alarm and the runs | All as expected |
 
+The T2 event is the drill event from T2, with the same start and end times.
+
 ```sh
 # A: remove the permission
 aws iam delete-role-policy --role-name capstone-dr-promotion-trigger \
@@ -265,23 +267,21 @@ aws rds create-db-cluster-snapshot --region ap-southeast-1 \
 | Step | Who | Do | Expect |
 |---|---|---|---|
 | 1 | You | Allow the failover (command A) | The plan changes only the role permission and the start settings |
-| 2 | Claude | Finds the security group ID and rule ID for command B | |
-| 3 | You | Cut the app off from the database (command B) | After about 6 minutes, CONFIRMED goes to ALARM |
+| 2 | Claude | Records the task count of `driver-service` | 1 desired, 1 running |
+| 3 | You | Stop `driver-service` in Singapore (command B) | It stays at 0 tasks. After about 6 minutes, CONFIRMED goes to ALARM |
 | 4 | You | Read the evidence, then approve (command C) | See the note below |
 | 5 | You | Wait for the email | "Tokyo database PROMOTED" |
 | 6 | Claude | Checks the database and records the times | Tokyo is the writer |
-| 7 | You | Deploy the Tokyo app: GitHub Actions, `infrastructure-deployment.yml`, region **ap-northeast-1** | Deployed |
-| 8 | You | Through the Tokyo bastion, create the table `dr_test_t8` and add one row | The write works |
 
-**Note on step 4:** the evidence will say that Aurora in Singapore is available. In a real incident that means **reject**. Here you approve, because we caused the problem ourselves.
+**Note on step 4:** the evidence will say that Aurora in Singapore is available and `driver-service` has no tasks. In a real incident that is an application failure, so you would **reject**. Here you approve, because we caused the problem ourselves.
 
 ```sh
 # A: allow the failover
 terraform -chdir=dr-promotion apply -var="promotion_mode=failover"
 
-# B: cut the connection
-aws ec2 revoke-security-group-ingress --region ap-southeast-1 \
-  --group-id <sg-id> --security-group-rule-ids <rule-id>
+# B: stop driver-service
+aws ecs update-service --region ap-southeast-1 --cluster capstone-ecs-cluster \
+  --service driver-service --desired-count 0
 
 # C: approve
 aws ssm send-automation-signal --profile architecting \
@@ -309,12 +309,9 @@ aws ssm start-automation-execution --document-name capstone-dr-promote-database 
 | 1 | You | Plan the primary and share the result. **Do not apply it** | Claude records the differences |
 | 2 | Claude | Watches Singapore | It is `available` as a secondary (about 13 minutes on 2026-12-25) |
 | 3 | You | Switch back (command below) | Singapore is the writer |
-| 4 | You | Look for the T8 row in Singapore | It is there |
-| 5 | You | Plan the primary again and share the result | **Only** the rule from T8 step 3 is missing. Anything else: stop |
-| 6 | You | Apply the primary | The app works, and CONFIRMED goes to OK |
-| 7 | You | Remove the Tokyo app with the clean-up workflow, region **ap-northeast-1** | ⚠️ Choosing ap-southeast-1 **destroys both databases** |
-| 8 | You | Delete the table `dr_test_t8` | |
-| 9 | You | Apply `dr-promotion/` in the mode you want to keep, then end the freeze | Plans of all three projects show no changes |
+| 4 | You | Plan the primary again and share the result | The **only** change is the `driver-service` task count, 0 to 1. Anything else: stop |
+| 5 | You | Apply the primary | The app works, and CONFIRMED goes to OK |
+| 6 | You | Apply `dr-promotion/` in the mode you want to keep, then end the freeze | Plans of all three projects show no changes |
 
 ```sh
 aws rds switchover-global-cluster --region ap-northeast-1 \
@@ -344,7 +341,7 @@ aws rds switchover-global-cluster --region ap-northeast-1 \
 | 4 | The CONFIRMED alarm is not in ALARM | T0, T2, T6 |
 | 5 | The database cannot be read | T0 only |
 
-**Open items from the spec (§15):** V1 is settled by T4a and T4b, and V4 by T10. V5 is only partly answered by T8.
+**Open items from the spec (§15):** V1 is settled by T2 and T4b, and V4 by T10. V5 is only partly answered by T8.
 
 **What these tests cannot prove:** behaviour in a real Singapore outage, how much data one would lose, and a guaranteed recovery time.
 
@@ -355,7 +352,7 @@ aws rds switchover-global-cluster --region ap-northeast-1 \
 - **N2:** stop the health check while a run waits, then approve. The runbook may read the silence as recovery.
 
 **Good to know**
-- The T2 replay uses an event from 2026-12-25. The archive keeps it for 90 days. After that, use the times of a newer CONFIRMED event.
+- The T2 and T7 replays use the drill event from T2. The archive keeps it for 90 days, and holds nothing from before it was created.
 - Every replay needs a new name.
 - Applying `dr-detection/` turns the health check on, unless you add `-var="detection_enabled=false"`.
 - This is the only file that defines the Phase 2 tests. The design is in `.claude/specs/db_promotion_flow_specs.md`.
