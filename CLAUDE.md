@@ -131,42 +131,37 @@ Real applies go through GitHub Actions (`.github/workflows/`), which use OIDC in
 
 **Test procedures:** `.claude/plans/db_promotion_test_plan.md` is the only place that defines the Phase 2 tests. Results go in `.claude/reports/`.
 
-## DR database promotion workflow (design checkpoint, not implemented)
+## DR GitHub workflows
 
-The DR promotion flow appears only in `images/Capstone-Architecting.jpg`. None of it is in Terraform yet: there are no EventBridge, Step Functions, DynamoDB, SNS or Synthetics resources. In the diagram, health checks and canaries feed EventBridge, which goes cross-region to a DR assessment Lambda backed by DynamoDB. From there a Step Functions workflow runs an SNS, API Gateway and Lambda approval, then `aws-sdk:rds:failoverGlobalCluster`, and an operator deploys the DR app through GitHub Actions.
+Two separate workflows, one for each DR project. Each has its own spec, plan, operations and IAM policy. In both, a push to `main` does nothing, and the user runs every apply, merge, workflow run and approval.
 
-Findings from the design review:
-- `FailoverGlobalCluster` is a no-data-loss switchover unless `AllowDataLoss=true` is passed with the Tokyo cluster ARN. It is asynchronous, and Step Functions has no `.sync` for RDS, so the workflow must poll `DescribeGlobalClusters` before marking the failover complete.
-- The approval path must not depend on Singapore, which rules out the Singapore Cognito pool. It needs an idempotent conditional write, a timeout with escalation, and no GET-link approvals, because email scanners click links.
-- A silent heartbeat can be a false positive. Use consecutive-stale counters or active probes from outside Singapore, and use `incident_id` as the execution name.
-- The DR app deploy still depends on Singapore through the tfstate bucket and remote state, ECR images, Secrets Manager (no replicas), Cognito and the edge function, and CloudFront. Failback will also drift the primary Terraform state.
+### dr-detection workflow (Phase 1)
 
-The DR promotion is split into two phases (decided with the reviewer):
-- **Phase 1, detect the outage.** Spec: `.claude/specs/db_outage_detection_flow_specs.md` (draft v10). Plan: `.claude/plans/db_outage_detection_plan.md`, carried out with the `provision-infras` skill. It is a new, separate Terraform root project, `dr-detection/`, with its own state key, and it is downstream of the primary infrastructure (apply the primary first). Its only change to `aws-infrastructure/` is the `capstone_alb_dns` output. **Status 2026-12-23: plan steps 1 to 3 are written (code, unit tests, `validate`). Nothing is applied. Next is the user's code review, then step 4.** The user runs every apply and destroy: `.claude/hooks/block-execute.sh` blocks them for Claude. Unit tests: `node --test` in `dr-detection/function/primary-health-check/`.
-- **Phase 2, promote the database.** An **SSM Automation runbook in Tokyo**. Spec: `.claude/specs/db_promotion_flow_specs.md` (v4, approved 2026-12-25). Plan: `.claude/plans/db_promotion_plan.md` (approved; **steps 1 to 4 written in `dr-promotion/`, nothing applied. Next is the user's code review, then step 5**). Unit tests: `python3.12 -B -m unittest discover -s tests -t .` in `dr-promotion/runbook/`. It must not change or remove any Phase 1 resource, except the agreed SNS topic rename (`Automation-capstone-dr-alerts`, shared by both phases). The steps are a preflight with RPO lag, `aws:approve` with IAM approvers, failover with `AllowDataLoss=true`, `aws:waitForAwsResourceProperty`, and an SNS alert. After that, GitHub Actions deploys the Tokyo app tier. The alternative (Option B) is a `workflow_dispatch` GitHub workflow gated by `prod` environment reviewers.
+Spec `.claude/specs/dr_detection_pipeline_spec.md` (v1.2). Plan `.claude/plans/dr_detection_pipeline_plan.md` (approved 2026-12-30). Workflow `.github/workflows/dr-detection-deployment.yml`.
 
-Phase 1 decisions (checkpoint 2026-12-22):
-- **Everything runs in ap-northeast-1 (Tokyo).** Nothing in us-east-1 and no Route 53 (this is a learning project with no hosted zone). Singapore is only read: the ALB DNS name is the `capstone_alb_dns` output in the primary remote state (spec v9).
-- **Health-check function:** EventBridge Scheduler runs a Lambda (`capstone-dr-primary-health-check`, Node 22, no VPC, no dependencies) every minute. It calls `GET http://<alb>/driver/health` (deep check only: no light check, no early-warning level) and writes metrics with the CloudWatch embedded metric format into `Capstone/DR`. Terraform zips it with `archive_file`.
-- **Health contract (V1, confirmed 2026-12-23):** 200 with `{"status":"UP"}` from `/driver/health` means the database cluster is healthy. Anything else is recorded as unhealthy.
-- **An outage is declared by the system health check alone:** the health-check function recording a failure for 5 minutes in a row (`capstone-dr-system-health-check`). The composite alarm `capstone-dr-primary-db-outage-confirmed` has only that child. It is kept as the stable hand-off name, and its state change on the Tokyo default EventBridge bus is what Phase 2 listens for.
-- **Future improvements, not in Phase 1:** the cluster replication lag check (`AuroraGlobalDBReplicationLag`, spec §16.1), deferred because a primary-region outage is too hard to simulate here, and an alarm for a silent health check (`detector-blind`, spec §16.2). A silent health check cannot confirm an outage.
-- **Known weaknesses:**
-  - CONFIRMED means "the database path is down", not "Aurora is down". A failure of the BFF, driver, RDS Proxy, Valkey or Cognito, or a bad driver deployment, also raises it. So Phase 2 keeps a mandatory human approval, with the Aurora state and replication lag shown to the approver.
-  - RDS Proxy could in theory stay reachable and hide a lost Aurora. The second run of test T5 checks this.
-  - The health check runs only from Tokyo, so a Tokyo-Singapore network partition also looks like an outage.
-  - The GitHub OIDC deployment role has no permissions for `dr-detection/` yet (V5). The first apply is local.
-- **Operations:** turn detection off (`detection_enabled = false`) before running the primary clean-up workflow, because a planned destroy looks like an outage. Drills use `drill_level = "confirmed"`.
-- Cost is about $2 a month.
+- **What it does:** deploys outage detection from `dr-detection/`, and starts and ends drills.
+- **Triggers:** a pull request that changes `dr-detection/` or the workflow gets a Claude review, unit tests and a plan. Only a manual run from `main` applies, after `prod` approval.
+- **Operations:** `monitor` (default, checks the real primary and ends a drill), `drill` (fakes an outage, dry run only) and `off`. A drill hides real outages until `monitor` is run. Failover mode is not set here.
+- **Upstream:** the primary must be deployed (`capstone_alb_dns` output).
+- **Email:** the alert subscription is managed outside Terraform, because the repository is public.
+- **Role:** `github-actions-infrastructure-deployment-role` with `github-actions-capstone-dr-detection-policy`, which does not get `sns:DeleteTopic`.
+- **Accepted risk:** code in a pull request runs with that role before anyone approves. Forks are skipped.
+- **Review:** checks `REVIEW.md`, including the `dr-detection/` rules. It only comments, and normally reviews a pull request once.
+- **Apply order:** review rules on `main`, bootstrap role, deployment role, email change, then the workflow.
+- **Status 2027-01-01:** the workflow and its IAM policy code are on `main`. Nothing is deployed in AWS at the moment. Remaining test steps are in the plan.
 
-Open decisions:
-- build the flow, or use AWS ARC Region switch
-- approval channel
-- scope after promotion: database only, or also scaling Tokyo ECS
-- where the Phase 2 code lives
-- the Phase 1 open decisions D2 to D6 listed in the spec
+### dr-promotion workflow (Phase 2, agreed 2027-01-01)
 
-Reports:
-- Analysis: https://claude.ai/artifact/DV1UzT1xqz9gX33u4DdhkJ
-- Alternatives: https://claude.ai/artifact/12Uc4MJtbZSeFDBAXG5DDA
-- Phase 1 detection spec: `.claude/specs/db_outage_detection_flow_specs.md`
+Spec `.claude/specs/dr_promotion_pipeline_spec.md` (v2.1). Plan `.claude/plans/dr_promotion_pipeline_plan.md` (approved). Workflow `.github/workflows/dr-promotion-deployment.yml`.
+
+- **What it does:** only deploys the promotion runbook. It never starts, approves or signals a run, replays events or moves the database.
+- **Triggers:** a pull request gets a Claude review, tests and a plan. Only a manual run from `main` applies, after `prod` approval.
+- **Operations:** `dry_run` (default), `failover` (arms the runbook, needs `confirm = FAILOVER`) and `off`. Deploying with the default disarms an armed runbook, so the job summary warns.
+- **Upstream:** the primary and `dr-detection/` must be deployed.
+- **Apply stops** while a promotion run is active or waiting, or if that cannot be checked.
+- **Tests must all run.** Without Terraform, the tests that protect the approval are skipped, so a skipped test fails the job.
+- **Role (P1):** the same role with a new `github-actions-capstone-dr-promotion-policy`. It explicitly denies failover, switchover, starting or signalling a run and event replay. `rds:RemoveFromGlobalCluster` stays allowed for the primary clean-up.
+- **Accepted risk:** code in a pull request runs with that role before anyone approves, and could change the runbook or its permissions. Forks are skipped.
+- **Review:** checks the `dr-promotion/` Block rules in `REVIEW.md` first. It only comments, so it does not block a merge.
+- **Apply order:** bootstrap role, deployment role, then the workflow.
+- **Status 2027-01-01:** plan steps 2 and 3 are written in three repos (`github-bootstrap-role`, `github-actions-infrastructure` and this one). **Nothing is committed, applied or run in GitHub.**
