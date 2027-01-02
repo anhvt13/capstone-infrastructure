@@ -209,6 +209,91 @@ For local development, `docker-compose.yml` runs the services with Eureka for se
 - Using GitHub as a source code repository and GitHub Actions as CI/CD orchestration for provision entire cloud infrastructure of Capstone project  
   ![Capstone Infras Provisioning Pipeline Diagram](images/Capstone-CI-CD-Provision-Infras-Pipelines.jpg)
     
+## AI-assisted Development with Claude Code
+***
+ - Claude Code is used as an engineering assistant on this repository, from specification to live testing. Its setup is version-controlled in [`.claude/`](.claude), [`CLAUDE.md`](CLAUDE.md) and [`REVIEW.md`](REVIEW.md).
+ - Principle: **Claude prepares and checks, a human decides and executes.** Claude never applies Terraform, approves a promotion or merges a pull request.
+ - Depth: coverage is deep for the disaster recovery work (`dr-detection/`, `dr-promotion/` and their pipelines), and light for the rest of the platform, which was mostly built before this setup.
+
+### What is in place
+
+| Building block | Where | Purpose |
+|---|---|---|
+| Project knowledge | `CLAUDE.md` | Architecture, commands, decisions and limits, loaded in every session |
+| Specifications and plans | `.claude/specs/`, `.claude/plans/` | 4 specifications and 4 implementation plans, each with human decisions recorded, and 1 test plan |
+| Skill | `.claude/skills/provision-infras/` | Turns an approved plan into Terraform: write, validate, plan, hand over the apply, verify |
+| Agent | `.claude/agents/dr-promotion-tester.md` | Guides and records the live DR tests |
+| Review rules | `REVIEW.md` | **Block** and **Warn** rules, used for local and pull request reviews |
+| Review eval | `.claude/code-review/eval/` | Past pull requests that measure how well the review finds real bugs |
+| Guardrails | `.claude/settings.json`, `.claude/hooks/`, `.claude/iam/` | Denied commands and files, a hook that blocks applies and failovers, and a read-only AWS role |
+
+### AI-native SDLC coverage
+
+| Phase | Coverage | What Claude does | What stays with a human, or is missing |
+|---|---|---|---|
+| Requirements and design | **Strong** (DR) | Drafts specifications, compares options, lists risks and open decisions | Every decision and approval |
+| Planning | **Strong** (DR) | Breaks the specification into steps with stopping points and acceptance criteria | Approves the plan before any code is written |
+| Implementation | **Strong** (DR) | Writes Terraform, Lambda, runbook and workflow code through the skill | Reviews the code and commits |
+| Code review | **Strong** (DR) | Reviews pull requests against the `REVIEW.md` rules, and labels each inline finding **Block** or **Warn** | GitHub blocks the merge until every inline finding is resolved: a human confirms the fix or accepts the risk. Runs only when DR files change |
+| Testing | **Partial** | 50 unit tests for the DR code, and agent-guided live tests | No automated tests for `aws-infrastructure/`, `legacy-network/` or `secrets-infrastructure/` |
+| Deployment | **Partial, by design** | Writes the pipelines, and explains plans | Starts each DR deployment and approves `prod` |
+| Operations | **Light** | Reads AWS state during tests | No AI in monitoring or incident response. Detection and promotion run without AI |
+| Continuous improvement | **Early** | Measures its own review quality with an eval | One baseline so far, and no tuning yet |
+
+### Validation 1: testing with an agent
+
+Unit tests show that the code is correct. They cannot show that an alarm, an approval and a database failover work together in AWS. The `dr-promotion-tester` agent covers that gap.
+
+ - **One source of truth:** the agent follows the [test plan](.claude/plans/db_promotion_test_plan.md), and cannot add, skip or redefine a test.
+ - **Separate roles:** the user runs every command that changes AWS and gives every approval. The agent watches through a read-only role.
+ - **Evidence before "pass":** a test passes only if the agent saw the evidence. Otherwise it is recorded as failed or not proven.
+ - **Gates:** the real failover starts only after the safe tests pass and the user decides to go on.
+
+**Results of the round on 2027-01-02** ([full report](.claude/reports/db_promotion_test_report.md)): 10 of 11 tests passed, and 1 is partial.
+
+| Group | Tests | Result |
+|---|---|---|
+| Code and plan | T0, T1 | Pass |
+| The runbook stops when it should: old event, no answer, drill, second run, recovery before approval, failed start | T2, T3, T4b, T5, T6, T7 | Pass |
+| Real promotion to Tokyo | T8 | **Partial.** Tokyo became the writer 10 min 10 s after the outage began, including the approval. Running the application in Tokyo was not tested |
+| Second promotion refused, then return to Singapore | T9, T10 | Pass. T10 had one deviation from the plan |
+
+The round also found problems that unit tests did not: the first way of simulating an outage did not work, and a login fault may look like a database outage. The second is still open.
+
+### Validation 2: measuring the reviewer with an eval
+
+An AI review that misses bugs gives false confidence, so the reviewer is tested too. The eval replays past pull requests from this repository and compares the comments with what a good reviewer should have said.
+
+ - **Bug cases:** pull requests that introduced a bug that was fixed later. They measure how many known problems are caught.
+ - **Healthy cases:** similar pull requests with no known bug. They measure noise.
+ - **Human control:** the user approves every case and every run.
+
+| Baseline, 2026-12-31 | Result |
+|---|---|
+| Test set | 12 bug and 8 healthy pull requests |
+| Known findings caught | **18 of 19** |
+| Likely range, given the small set | 75% to 99% |
+| Comments on a healthy pull request | 3.5 on average, 0.5 of them marked important |
+| Cost of a run | $4.57 at API prices |
+
+How to read it:
+ - It is a baseline, not proof. Each pull request was reviewed once, and `REVIEW.md` has changed since.
+ - It measures the local `/code-review` command. The pull request job uses a different review plugin, so the score is only an estimate for it.
+ - It runs by hand when the rules, the model or the cases change. It does not gate merges.
+
+**How the two differ:** the agent checks that *the system* works. The eval checks that *the AI reviewer* works.
+
+### Limits and next steps
+
+| Limit | Next step |
+|---|---|
+| The merge block covers inline findings only. A failed review leaves nothing to resolve, and administrators can bypass the branch rules | Apply the branch rules to administrators, and check that the review ran before merging |
+| Pull requests outside the DR folders get no AI review | Extend the review job to `aws-infrastructure/` and the other projects |
+| The Tokyo application was not tested against the promoted database | Add it to the next test round |
+| The eval is small, and review rules are not tuned yet | Grow to about 20 bug cases, run it twice unchanged, then change one rule at a time |
+| The tester agent has no eval of its own | Compare its recorded results with AWS logs on a sample of tests |
+| The command hook matches text, so it can be bypassed by scripts | Keep the read-only AWS role as the main barrier |
+
 ## Project Onboarding
 1. (Prerequisite) Execute terraform apply locally: [IAM-bootstrap-role](https://github.com/anhvt13/github-bootstrap-role/blob/main/github-actions-bootstrap-role.tf ) before trigger any Github workflows in order to provision a bootstrap-role with trusted repositories consumer
 2. From AWS console, provision manually bucket named "capstone-terraform-state-249899229305-ap-southeast-1-an" as backend terraform state of whole capstone infrastructure
