@@ -329,9 +329,7 @@ aws rds switchover-global-cluster --region ap-northeast-1 \
 
 ---
 
-## Reference (not needed to run the tests)
-
-**The rules that stop a run**
+## The rules that stop the runbook
 
 | Rule | The runbook stops when | Tested by |
 |---|---|---|
@@ -340,19 +338,3 @@ aws rds switchover-global-cluster --region ap-northeast-1 \
 | 3 | An older run is still active | T0, T5 |
 | 4 | The CONFIRMED alarm is not in ALARM | T0, T2, T6 |
 | 5 | The database cannot be read | T0 only |
-
-**Open items from the spec (§15):** V1 is settled by T2 and T4b, and V4 by T10. V5 is only partly answered by T8.
-
-**What these tests cannot prove:** behaviour in a real Singapore outage, how much data one would lose, and a guaranteed recovery time.
-
-**Skipped (decision 2026-12-28):** the mocked `terraform test`. Claude checks the failover permission by hand in Stage 2 instead.
-
-**Proposed, not decided:**
-- **N1:** find out why the health check gets HTTP 401 when the driver is down, and whether a login problem alone can raise CONFIRMED.
-- **N2:** stop the health check while a run waits, then approve. The runbook may read the silence as recovery.
-
-**Good to know**
-- The T2 and T7 replays use the drill event from T2. The archive keeps it for 90 days, and holds nothing from before it was created.
-- Every replay needs a new name.
-- Applying `dr-detection/` turns the health check on, unless you add `-var="detection_enabled=false"`.
-- This is the only file that defines the Phase 2 tests. The design is in `.claude/specs/db_promotion_flow_specs.md`.
