@@ -146,7 +146,7 @@ Spec `.claude/specs/dr_detection_pipeline_spec.md` (v1.2). Plan `.claude/plans/d
 - **Email:** the alert subscription is managed outside Terraform, because the repository is public.
 - **Role:** `github-actions-infrastructure-deployment-role` with `github-actions-capstone-dr-detection-policy`, which does not get `sns:DeleteTopic`.
 - **Accepted risk:** code in a pull request runs with that role before anyone approves. Forks are skipped.
-- **Review:** checks `REVIEW.md`, including the `dr-detection/` rules. It only comments, and normally reviews a pull request once.
+- **Review:** checks `REVIEW.md`, including the `dr-detection/` rules, and normally reviews a pull request once. `main` requires resolved conversations, so an open inline finding blocks the merge. The user resolves it, after a fix or by accepting the risk.
 - **Apply order:** review rules on `main`, bootstrap role, deployment role, email change, then the workflow.
 - **Status 2027-01-01:** the workflow and its IAM policy code are on `main`. Nothing is deployed in AWS at the moment. Remaining test steps are in the plan.
 
@@ -162,6 +162,6 @@ Spec `.claude/specs/dr_promotion_pipeline_spec.md` (v2.1). Plan `.claude/plans/d
 - **Tests must all run.** Without Terraform, the tests that protect the approval are skipped, so a skipped test fails the job.
 - **Role (P1):** the same role with a new `github-actions-capstone-dr-promotion-policy`. It explicitly denies failover, switchover, starting or signalling a run and event replay. `rds:RemoveFromGlobalCluster` stays allowed for the primary clean-up.
 - **Accepted risk:** code in a pull request runs with that role before anyone approves, and could change the runbook or its permissions. Forks are skipped.
-- **Review:** checks the `dr-promotion/` Block rules in `REVIEW.md` first. It only comments, so it does not block a merge.
+- **Review:** checks the `dr-promotion/` Block rules in `REVIEW.md` first. An open inline finding blocks the merge, as in `dr-detection`.
 - **Apply order:** bootstrap role, deployment role, then the workflow.
 - **Status 2027-01-01:** plan steps 2 and 3 are written in three repos (`github-bootstrap-role`, `github-actions-infrastructure` and this one). **Nothing is committed, applied or run in GitHub.**

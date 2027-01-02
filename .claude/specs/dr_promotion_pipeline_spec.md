@@ -100,7 +100,7 @@ claude_args: >-
 `REVIEW.md` is the only place that defines the rules. This spec and the workflow refer to them and do not copy them.
 
 **Limits**
-- **The review is advisory.** A Block finding does not stop the merge, the plan or the apply. You decide.
+- **Open findings block the merge (reviewer, 2027-01-02).** `main` requires resolved conversations, so every inline finding must be resolved first: you confirm the fix or accept the risk. It does not stop the plan. A failed review leaves no findings, so check that it ran.
 - **It sees only this repository.** The explicit deny in 3.2 lives in `github-actions-infrastructure`, so check that by hand.
 - **Expect one review per pull request.** The plugin stops if Claude has already commented, so later pushes may not be reviewed.
 - **A pull request that changes both projects starts both workflows.** Two jobs started together may both comment.

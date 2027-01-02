@@ -98,9 +98,9 @@ claude-review:
 
 **Rules**
 - **The job gets no AWS access.** The deployment role accepts pull request runs, so a job with `id-token: write` could request its credentials. This job reads untrusted text (the diff), so it must not have that permission, and it has no AWS step. The action's default sign-in needs `id-token: write`, so `github_token` is passed instead.
-- **The review is advisory.** It comments and does not block the merge or the plan. A person decides what to fix.
+- **Open findings block the merge (reviewer, 2027-01-02).** `main` requires resolved conversations, so every inline finding, Block or Warn, must be resolved first. A person resolves it, after a fix or by accepting the risk. The review job itself still passes, and does not stop the plan.
 - **One new secret:** `CLAUDE_CODE_OAUTH_TOKEN`, made with `claude setup-token` while signed in to the Pro account (D7). `ANTHROPIC_API_KEY` is not used.
-- **Reviews count against the Pro usage limits.** A review can fail when a limit is reached. It is advisory, so nothing else is blocked.
+- **Reviews count against the Pro usage limits.** A review can fail when a limit is reached. A failed review leaves no findings, so it does not block the merge. Check that the review ran before merging.
 - **The token expires.** Make a new one and update the secret when the review starts failing to sign in.
 - **Fork pull requests are not reviewed.** GitHub withholds secrets from them.
 - **`REVIEW.md` must be committed.** It is not yet.
