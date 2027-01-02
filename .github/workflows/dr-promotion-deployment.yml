@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "dry_run = safe, cannot fail over | failover = approved would promote the DR database | off = an outage starts nothing"
+        description: "dry_run = full promotion process WITHOUT the failover step. | failover = full promotion process WITH the failover step | off = an outage starts nothing"
         required: true
         type: choice
         default: dry_run
